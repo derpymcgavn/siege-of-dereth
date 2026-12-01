@@ -1,0 +1,9 @@
+.godot/
+.import/
+/build/
+/exports/
+*.dat
+*.exe
+*.pck
+*.zip
+*.log

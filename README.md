@@ -1,0 +1,15 @@
+# Siege of Dereth
+
+Siege of Dereth is an Asheron's Call fan card battler built in Godot. Tap towns and landmarks for mana, send summons into 3D combat, and fit them with artifacts. Play the story campaign, practice with preset decks, or duel another player over LAN.
+
+## Play on Windows
+
+Download the Windows ZIP from [Releases](https://github.com/derpymcgavn/siege-of-dereth/releases). Extract it and run `Play/Siege of Dereth.exe`, keeping its `.pck` beside it. If your system has trouble with the Vulkan renderer, use `Play/Play with Compatibility.cmd`.
+
+The Ice Tachi and Reed Masks build includes 565 cards, 42 preset decks, 24 story duels, and 11 battlefields. Try a complete 60-card list from **Deck builder → Preview presets**. Start the **Ice Tachi Quest** after Elysa, then face Bragara to earn the Reed Masks boosters. The downloadable card atlas opens offline in a browser.
+
+## Open the project
+
+Import `project.godot` in Godot 4.7 and press **F5**. The checked-in art and resource files let the game run from the checkout. See [DAT art sources](dat-art-sources.json) for asset provenance and [the play guide](README.txt) for rules, controls, and LAN setup.
+
+The `Windows Desktop` export preset creates an executable and its companion `.pck`. For a command-line rules check, run `godot --headless --path . --script verify_native.gd -- rules`.
