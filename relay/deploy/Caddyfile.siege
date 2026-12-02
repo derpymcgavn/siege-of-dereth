@@ -1,0 +1,9 @@
+siege.derptide.net {
+	@relay path /health /duel
+	handle @relay {
+		reverse_proxy 127.0.0.1:8050
+	}
+	handle {
+		respond "Not found" 404
+	}
+}

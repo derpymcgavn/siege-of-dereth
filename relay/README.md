@@ -24,3 +24,5 @@ docker run --rm -p 127.0.0.1:8050:8080 siege-relay
 ```
 
 The relay holds two-player invite rooms in memory and forwards game packets. The host runs the match, and each client loads assets locally. A room ends when either player disconnects or the relay restarts.
+
+See the [Derptide deployment guide](deploy/README.md) for the Caddy site block and DNS setup used for the shared relay.
