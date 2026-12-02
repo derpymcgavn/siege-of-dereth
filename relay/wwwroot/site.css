@@ -342,7 +342,7 @@ th, td { padding: .44rem .3rem; border-bottom: 1px solid #74462365; }
 th { color: #55221a; }
 label, input, small { display: block; }
 label { margin: .45rem 0 .18rem; font-weight: 700; }
-input {
+input, select, textarea {
   width: 100%;
   padding: .46rem .55rem;
   border: 1px solid #825c3a;
@@ -352,6 +352,12 @@ input {
   font: inherit;
   font-size: 1rem;
 }
+textarea { resize: vertical; }
+.account details, #account-captcha { margin-block: .65rem; }
+.account summary { cursor: pointer; font-weight: 700; }
+#duel-feedback { grid-column: 1 / -1; }
+#duel-feedback form { max-width: 34rem; }
+#duel-feedback li { overflow-wrap: anywhere; white-space: pre-wrap; }
 small { color: #594020; }
 .actions { margin: .7rem 0 .2rem; }
 [role="status"] { font-weight: 700; overflow-wrap: anywhere; }

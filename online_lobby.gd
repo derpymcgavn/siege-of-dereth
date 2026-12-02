@@ -9,6 +9,7 @@ signal room_chosen(code: String)
 
 var username := ""
 var token := ""
+var refreshing_web_account := false
 
 func _dialog(title: String, dimensions: Vector2i) -> VBoxContainer:
 	var dialog := AcceptDialog.new()
@@ -72,6 +73,14 @@ func _refresh(rooms: ItemList, status: Label, refresh: Button, join: Button) -> 
 	status.text = "No public rooms are waiting." if rooms.item_count == 0 else "%d open games" % rooms.item_count
 
 func sign_in() -> void:
+	if OS.has_feature("web"):
+		var location := JavaScriptBridge.get_interface("location")
+		if location != null: location.assign(Session.portal_url() + "/#account-title")
+		return
+	var options := await _request("/api/account-options")
+	if options.code == 200 and options.data is Dictionary and options.data.get("captchaRequired", false):
+		_sign_in_with_code()
+		return
 	var body := _dialog("Player account", Vector2i(420, 290))
 	body.add_child(UI.label("Sign in to earn a scoreboard result.", 16, UI.PAPER))
 	var name := LineEdit.new()
@@ -99,16 +108,46 @@ func sign_in() -> void:
 	)
 	name.grab_focus()
 
+func _sign_in_with_code() -> void:
+	var body := _dialog("Connect player account", Vector2i(420, 230))
+	var help := UI.label("Sign in on the website and generate a one-time desktop sign-in code.", 16, UI.PAPER)
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.add_child(help)
+	body.add_child(UI.button("Open player account", func() -> void: OS.shell_open(Session.PORTAL + "/#link-game")))
+	var code := LineEdit.new()
+	code.placeholder_text = "Paste the sign-in code"
+	code.secret = true
+	code.max_length = 40
+	body.add_child(code)
+	var status := UI.label("", 15, UI.PAPER)
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.add_child(status)
+	var connect_account := UI.button("Connect account", Callable())
+	body.add_child(connect_account)
+	var redeem := func() -> void:
+		if connect_account.disabled: return
+		connect_account.disabled = true
+		var payload := {"code": code.text.strip_edges()}
+		code.clear()
+		var reply := await _request("/api/game-code/redeem", payload)
+		if reply.code == 200 and reply.data is Dictionary and str(reply.data.get("token", "")).length() == 64:
+			_set_account(reply.data.username, reply.data.token)
+			if is_instance_valid(body): body.get_parent().queue_free()
+		elif is_instance_valid(connect_account):
+			status.text = "Code expired or invalid. Generate a new code on the website."
+			connect_account.disabled = false
+	connect_account.pressed.connect(redeem)
+	code.text_submitted.connect(func(_text: String) -> void: redeem.call())
+	code.grab_focus()
+
 func _login(name: LineEdit, password: LineEdit, status: Label, submit: Button) -> void:
 	submit.disabled = true
 	status.text = "Signing in…"
-	var web := OS.has_feature("web")
-	var payload := {"username": name.text.strip_edges(), "password": password.text}
-	if not web: payload["client"] = "game"
+	var payload := {"username": name.text.strip_edges(), "password": password.text, "client": "game"}
 	password.clear()
 	var reply := await _request("/api/login", payload)
-	if reply.code == 200 and reply.data is Dictionary and reply.data.get("username") is String and (web or str(reply.data.get("token", "")).length() == 64):
-		_set_account(reply.data.username, "" if web else reply.data.token)
+	if reply.code == 200 and reply.data is Dictionary and reply.data.get("username") is String and str(reply.data.get("token", "")).length() == 64:
+		_set_account(reply.data.username, reply.data.token)
 		if is_instance_valid(submit): submit.get_parent().get_parent().get_parent().queue_free()
 	elif is_instance_valid(submit):
 		status.text = str(reply.data.get("message", "Couldn't sign in.")) if reply.data is Dictionary else "Couldn't reach the account server."
@@ -124,10 +163,13 @@ func sign_out() -> void:
 		await _request("/api/logout", {}, old_token)
 
 func restore_web_account() -> void:
-	if not OS.has_feature("web"): return
+	if not OS.has_feature("web") or refreshing_web_account: return
+	refreshing_web_account = true
 	var reply := await _request("/api/me")
-	if reply.code == 200 and reply.data is Dictionary and reply.data.get("username") is String and username.is_empty():
-		_set_account(reply.data.username, "")
+	refreshing_web_account = false
+	if reply.code != 200 or not reply.data is Dictionary: return
+	var name := str(reply.data.username) if reply.data.get("username") is String else ""
+	if name != username: _set_account(name, "")
 
 func _set_account(name: String, new_token: String) -> void:
 	username = name
@@ -139,7 +181,7 @@ func _request(path: String, payload := {}, bearer := "") -> Dictionary:
 	request.timeout = 10.0
 	request.body_size_limit = 64_000
 	add_child(request)
-	var method := HTTPClient.METHOD_GET if path in ["/api/rooms", "/api/me"] else HTTPClient.METHOD_POST
+	var method := HTTPClient.METHOD_GET if path in ["/api/rooms", "/api/me", "/api/account-options"] else HTTPClient.METHOD_POST
 	var headers := PackedStringArray(["Content-Type: application/json"]) if method == HTTPClient.METHOD_POST else PackedStringArray()
 	if not bearer.is_empty(): headers.append("Authorization: Bearer " + bearer)
 	var error := request.request(Session.portal_url() + path, headers, method, "" if method == HTTPClient.METHOD_GET else JSON.stringify(payload))

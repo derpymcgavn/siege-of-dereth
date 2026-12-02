@@ -3,11 +3,11 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 
-internal static class Portal
+internal static partial class Portal
 {
     private const string Cookie = "__Host-Siege";
     private const string LocalCookie = "SiegeLocal";
-    private sealed record Credentials(string? Username, string? Password, string? Client);
+    private sealed record Credentials(string? Username, string? Password, string? Client, string? Captcha);
     private static readonly Dictionary<string, string> WebGameFiles = new(StringComparer.Ordinal)
     {
         ["index.html"] = "text/html; charset=utf-8",
@@ -18,6 +18,8 @@ internal static class Portal
         ["index.pck"] = "application/octet-stream",
         ["native-art.pck"] = "application/octet-stream",
         ["native-art.js"] = "text/javascript; charset=utf-8",
+        ["boot-cache.js"] = "text/javascript; charset=utf-8",
+        ["cache-worker.js"] = "text/javascript; charset=utf-8",
         ["index.png"] = "image/png",
         ["index.icon.png"] = "image/png",
         ["index.apple-touch-icon.png"] = "image/png",
@@ -25,6 +27,8 @@ internal static class Portal
 
     internal static void Configure(WebApplicationBuilder builder)
     {
+        builder.Services.AddSingleton<AccountSecurity>();
+        builder.Services.AddHostedService(services => services.GetRequiredService<AccountSecurity>());
         builder.Services.Configure<ForwardedHeadersOptions>(options =>
         {
             options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
@@ -36,11 +40,15 @@ internal static class Portal
             options.AddPolicy("account", context =>
                 RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "local",
                     _ => new FixedWindowRateLimiterOptions { PermitLimit = 12, Window = TimeSpan.FromMinutes(1) }));
+            options.AddPolicy("feedback", context =>
+                RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "local",
+                    _ => new FixedWindowRateLimiterOptions { PermitLimit = 12, Window = TimeSpan.FromMinutes(1) }));
         });
     }
 
     internal static void Map(WebApplication app, Accounts accounts, DuelRooms rooms)
     {
+        var security = app.Services.GetRequiredService<AccountSecurity>();
         app.UseForwardedHeaders();
         app.UseRateLimiter();
         app.Use(async (context, next) =>
@@ -48,12 +56,20 @@ internal static class Portal
             context.Response.Headers.XContentTypeOptions = "nosniff";
             context.Response.Headers.XFrameOptions = "DENY";
             context.Response.Headers["Referrer-Policy"] = "no-referrer";
+            if (context.Request.Path == "/")
+                context.Response.Headers.ContentSecurityPolicy =
+                    "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; " +
+                    "frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; " +
+                    "img-src 'self' data:; style-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'";
             if (context.Request.Path.StartsWithSegments("/api"))
                 context.Response.Headers.CacheControl = "no-store";
             await next();
         });
 
         var web = Path.Combine(AppContext.BaseDirectory, "wwwroot");
+        var versionFile = Path.Combine(web, "play", "build-version.txt");
+        var buildVersion = File.Exists(versionFile) ? File.ReadAllText(versionFile).Trim() : "";
+        if (!Regex.IsMatch(buildVersion, @"\A[a-f0-9]{20}\z")) buildVersion = "";
         IResult Page(string filename, string mime) => File.Exists(Path.Combine(web, filename))
             ? Results.File(Path.Combine(web, filename), mime)
             : Results.NotFound();
@@ -69,9 +85,13 @@ internal static class Portal
             return WebGameFile(web, "index.html", context);
         });
         app.MapGet("/play/{file}", (string file, HttpContext context) => WebGameFile(web, file, context));
+        app.MapGet("/play/build/{version}/{file}", (string version, string file, HttpContext context) =>
+            version == buildVersion && file is not ("index.html" or "cache-worker.js")
+                ? WebGameFile(web, file, context, immutable: true) : Results.NotFound());
         app.MapGet("/api/play", () => Results.Ok(new
         {
-            ready = File.Exists(Path.Combine(web, "play", "index.html")) && File.Exists(Path.Combine(web, "play", "index.pck"))
+            ready = File.Exists(Path.Combine(web, "play", "index.html")) && File.Exists(Path.Combine(web, "play", "index.pck")),
+            version = buildVersion
         }));
         app.MapGet("/api/atlas/art/{version}/{size}/{key}.webp",
             (string version, string size, string key, HttpContext context) =>
@@ -89,26 +109,32 @@ internal static class Portal
             });
         app.MapGet("/api/rooms", () => Results.Ok(rooms.List()));
         app.MapGet("/api/scoreboard", () => Results.Ok(accounts.Scoreboard()));
-        app.MapGet("/api/me", (HttpContext context) => Results.Ok(new { username = accounts.Identify(Token(context)) }));
-        app.MapPost("/api/register", (HttpContext context, Credentials input) =>
+        app.MapGet("/api/me", (HttpContext context) =>
+        {
+            var username = accounts.Identify(Token(context));
+            return Results.Ok(new { username, recoveryEmailVerified = accounts.HasRecoveryEmail(username) });
+        });
+        app.MapPost("/api/register", async (HttpContext context, Credentials input) =>
         {
             if (!AccountRequest(context, app.Environment)) return Error("Open the official HTTPS site.", 403);
             if (!Accounts.ValidCredentials(input.Username, input.Password))
                 return Error("Use a 3–20 character username and a 12–128 character password.", 400);
-            return accounts.Register(input.Username!, input.Password!)
-                ? Results.Ok(new { username = input.Username })
-                : Error("That username is unavailable.", 409);
+            if (!await security.ValidateCaptcha(input.Captcha, "account", context)) return CaptchaError();
+            if (!accounts.Register(input.Username!, input.Password!)) return Error("That username is unavailable.", 409);
+            if (input.Client == "web" && accounts.SignIn(input.Username!, input.Password!) is { } token)
+                SetBrowserSession(context, accounts, token);
+            return Results.Ok(new { username = input.Username });
         }).RequireRateLimiting("account");
-        app.MapPost("/api/login", (HttpContext context, Credentials input) =>
+        app.MapPost("/api/login", async (HttpContext context, Credentials input) =>
         {
             if (!AccountRequest(context, app.Environment)) return Error("Open the official HTTPS site.", 403);
+            if (!await security.ValidateCaptcha(input.Captcha, "account", context)) return CaptchaError();
             if (!Accounts.ValidCredentials(input.Username, input.Password) ||
                 accounts.SignIn(input.Username!, input.Password!) is not { } token)
                 return Error("Username or password was not accepted.", 401);
             var username = accounts.Identify(token);
             if (input.Client == "game") return Results.Ok(new { username, token });
-            accounts.SignOut(Token(context));
-            context.Response.Cookies.Append(context.Request.IsHttps ? Cookie : LocalCookie, token, CookieOptions(context));
+            SetBrowserSession(context, accounts, token);
             return Results.Ok(new { username });
         }).RequireRateLimiting("account");
         app.MapPost("/api/logout", (HttpContext context) =>
@@ -118,14 +144,21 @@ internal static class Portal
             context.Response.Cookies.Delete(context.Request.IsHttps ? Cookie : LocalCookie, CookieOptions(context));
             return Results.NoContent();
         });
+        MapAccountFeatures(app, accounts, security);
     }
 
-    private static IResult WebGameFile(string web, string file, HttpContext context)
+    private static void SetBrowserSession(HttpContext context, Accounts accounts, string token)
+    {
+        accounts.SignOut(SessionCookie(context));
+        context.Response.Cookies.Append(context.Request.IsHttps ? Cookie : LocalCookie, token, CookieOptions(context));
+    }
+
+    private static IResult WebGameFile(string web, string file, HttpContext context, bool immutable = false)
     {
         if (!WebGameFiles.TryGetValue(file, out var mime)) return Results.NotFound();
         var path = Path.Combine(web, "play", file);
         if (!File.Exists(path)) return Results.NotFound();
-        context.Response.Headers.CacheControl = "no-cache";
+        context.Response.Headers.CacheControl = immutable ? "public, max-age=31536000, immutable" : "no-cache";
         if (file is "index.pck" or "index.wasm")
         {
             context.Response.Headers.Vary = "Accept-Encoding";

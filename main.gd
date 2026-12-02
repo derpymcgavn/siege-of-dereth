@@ -155,6 +155,10 @@ func _ready() -> void:
 	_render_screen()
 	online_lobby.restore_web_account.call_deferred()
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_IN and OS.has_feature("web") and is_instance_valid(online_lobby) and session.mode == "idle":
+		online_lobby.restore_web_account.call_deferred()
+
 func _open_graphics() -> void:
 	var dialog := GraphicsMenu.new()
 	dialog.settings = graphics
@@ -577,6 +581,8 @@ func _battle_controls(parent: Node, snapshot: Dictionary, own_seat: int, actiona
 	grave_button.tooltip_text = "View both graveyards and the cards sealed for this duel"
 	status.add_child(grave_button)
 	var title := UI.row(parent, 5)
+	if snapshot.winner >= 0 and session.official_score:
+		title.add_child(UI.button("Duel feedback", func() -> void: OS.shell_open(Session.portal_url() + "/#duel-feedback")))
 	var camera_control := UI.button("Camera · Wide" if arena.wide_camera else "Camera · Close", Callable())
 	camera_control.name = "CameraMode"
 	camera_control.pressed.connect(func() -> void:

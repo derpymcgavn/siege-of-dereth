@@ -2,6 +2,7 @@
 
 import argparse
 import gzip
+import hashlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -32,10 +33,10 @@ def copy_project(stage):
     ))
     for portrait in (stage / "assets").glob("card-*.png"):
         with Image.open(portrait) as source:
-            if source.width <= 512 and source.height <= 384:
+            if source.width <= 384 and source.height <= 288:
                 continue
             card = source.copy()
-        card.thumbnail((512, 384), Image.Resampling.LANCZOS)
+        card.thumbnail((384, 288), Image.Resampling.LANCZOS)
         card.save(portrait, optimize=True)
 
 
@@ -62,10 +63,23 @@ def build(godot, output, scratch):
             subprocess.run(command + ["--editor", "--import"], stdout=log, stderr=subprocess.STDOUT, check=True)
             subprocess.run(command + ["--export-release", "Web", str(output / "index.html")],
                            stdout=log, stderr=subprocess.STDOUT, check=True)
+    for script in ("native-art.js", "boot-cache.js", "cache-worker.js"):
+        shutil.copyfile(PROJECT / "web" / script, output / script)
     page = output / "index.html"
     shell = page.read_text(encoding="utf-8")
+    digest = hashlib.sha256()
+    for asset in sorted(output.iterdir()):
+        if not asset.is_file() or asset.suffix in {".gz", ".txt"}:
+            continue
+        with asset.open("rb") as source:
+            digest.update(hashlib.file_digest(source, "sha256").digest())
+    version = digest.hexdigest()[:20]
+    (output / "build-version.txt").write_text(version, encoding="ascii")
+    shell = shell.replace("<head>", f'<head>\n<base href="/play/build/{version}/">', 1)
+    shell = shell.replace('<script src="index.js">', '<script src="boot-cache.js"></script>\n<script src="index.js">', 1)
+    shell = shell.replace("engine.startGame({", f'SiegeBootCache.prepare("{version}").then(() => engine.startGame({{', 1)
+    shell = shell.replace("}).then(() => {\n\t\t\tsetStatusMode('hidden');", "})).then(() => {\n\t\t\tsetStatusMode('hidden');", 1)
     page.write_text(shell.replace("</body>", '<script src="native-art.js"></script>\n</body>'), encoding="utf-8")
-    shutil.copyfile(PROJECT / "web/native-art.js", output / "native-art.js")
     for name in ("index.wasm", "index.pck"):
         asset = output / name
         with asset.open("rb") as source, gzip.open(asset.with_suffix(asset.suffix + ".gz"), "wb", compresslevel=3) as encoded:

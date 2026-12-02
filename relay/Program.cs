@@ -5,6 +5,16 @@ using System.Text.Json.Serialization;
 using System.Threading.Channels;
 
 var builder = WebApplication.CreateSlimBuilder(args);
+var dataDirectory = builder.Configuration["siege_data"] ?? Path.Combine(AppContext.BaseDirectory, "data");
+var accountConfig = Path.Combine(dataDirectory, "account-services.json");
+if (File.Exists(accountConfig))
+{
+    var settings = JsonSerializer.Deserialize<Dictionary<string, string?>>(File.ReadAllBytes(accountConfig))
+        ?? throw new InvalidDataException("The account services configuration is invalid.");
+    builder.Configuration.AddInMemoryCollection(settings.Where(pair =>
+        (pair.Key.StartsWith("siege_turnstile_", StringComparison.Ordinal) ||
+            pair.Key.StartsWith("siege_smtp_", StringComparison.Ordinal)) && builder.Configuration[pair.Key] is null));
+}
 if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]) &&
     string.IsNullOrWhiteSpace(builder.Configuration["http_ports"]) &&
     string.IsNullOrWhiteSpace(builder.Configuration["https_ports"]))
@@ -18,7 +28,7 @@ builder.WebHost.ConfigureKestrel(options =>
 Portal.Configure(builder);
 
 var app = builder.Build();
-var accounts = new Accounts(builder.Configuration["siege_data"] ?? Path.Combine(AppContext.BaseDirectory, "data"));
+var accounts = new Accounts(dataDirectory);
 var rooms = new DuelRooms(accounts, app.Logger);
 Portal.Map(app, accounts, rooms);
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
@@ -64,6 +74,7 @@ internal sealed class DuelRooms(Accounts accounts, ILogger logger)
             new BoundedChannelOptions(24) { SingleReader = true });
         internal Room? Room { get; set; }
         internal string? Username { get; set; }
+        internal string? Session { get; set; }
         internal int? ReportedWinner { get; set; }
 
         internal void Send(Packet packet)
@@ -178,7 +189,8 @@ internal sealed class DuelRooms(Accounts accounts, ILogger logger)
             Send(player, new { type = "error", message = "This relay needs a compatible game version." });
             return;
         }
-        player.Username = accounts.Identify(string.IsNullOrEmpty(command.Token) ? player.Cookie : command.Token);
+        player.Session = string.IsNullOrEmpty(command.Token) ? player.Cookie : command.Token;
+        player.Username = accounts.Identify(player.Session);
         if (!string.IsNullOrEmpty(command.Token) && player.Username is null)
         {
             Send(player, new { type = "error", message = "Your sign-in expired. Sign in again or play as a guest." });
@@ -230,7 +242,8 @@ internal sealed class DuelRooms(Accounts accounts, ILogger logger)
     {
         if (room.Recorded || player.ReportedWinner is not null ||
             room.Host.Username is not { } host || room.Guest?.Username is not { } guest ||
-            string.Equals(host, guest, StringComparison.OrdinalIgnoreCase)) return;
+            string.Equals(host, guest, StringComparison.OrdinalIgnoreCase) || accounts.Identify(room.Host.Session) != host ||
+            accounts.Identify(room.Guest.Session) != guest) return;
         player.ReportedWinner = winner;
         if (room.Host.ReportedWinner != winner || room.Guest.ReportedWinner != winner) return;
         try

@@ -6,7 +6,8 @@ using Microsoft.Extensions.Options;
 
 internal sealed partial class Accounts
 {
-    private sealed record Profile(string Name, string PasswordHash, int Wins = 0, int Losses = 0);
+    private sealed record Profile(string Name, string PasswordHash, int Wins = 0, int Losses = 0,
+        string? Email = null, Encounter[]? RecentDuels = null, Review[]? Reviews = null);
     private sealed record Login(string Name, DateTimeOffset Expires);
     private readonly object gate = new();
     private readonly Dictionary<string, Login> logins = new(StringComparer.Ordinal);
@@ -57,15 +58,20 @@ internal sealed partial class Accounts
         var candidate = profile ?? dummy;
         if (hasher.VerifyHashedPassword(candidate, candidate.PasswordHash, password) == PasswordVerificationResult.Failed ||
             profile is null) return null;
-        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         lock (gate)
         {
-            var now = DateTimeOffset.UtcNow;
-            foreach (var expired in logins.Where(pair => pair.Value.Expires <= now).Select(pair => pair.Key).ToArray())
-                logins.Remove(expired);
-            if (logins.Count >= 20_000) return null;
-            logins.Add(token, new Login(profile.Name, now.AddHours(12)));
+            return profiles[profile.Name].PasswordHash == profile.PasswordHash ? NewLogin(profile.Name) : null;
         }
+    }
+
+    private string? NewLogin(string name)
+    {
+        var now = DateTimeOffset.UtcNow;
+        foreach (var expired in logins.Where(pair => pair.Value.Expires <= now).Select(pair => pair.Key).ToArray())
+            logins.Remove(expired);
+        if (logins.Count >= 20_000) return null;
+        var token = NewSecret();
+        logins.Add(token, new Login(name, now.AddHours(12)));
         return token;
     }
 
@@ -88,7 +94,9 @@ internal sealed partial class Accounts
             return profiles.Values.Where(profile => profile.Wins + profile.Losses > 0)
                 .OrderByDescending(profile => profile.Wins).ThenBy(profile => profile.Losses)
                 .ThenBy(profile => profile.Name, StringComparer.OrdinalIgnoreCase).Take(100)
-                .Select(profile => new { profile.Name, profile.Wins, profile.Losses }).ToArray();
+                .Select(profile => new { profile.Name, profile.Wins, profile.Losses,
+                    Rating = profile.Reviews?.Length > 0 ? (double?)Math.Round(profile.Reviews.Average(r => r.Stars), 1) : null,
+                    Ratings = profile.Reviews?.Length ?? 0 }).ToArray();
     }
 
     internal void Record(string winner, string loser)
@@ -97,10 +105,11 @@ internal sealed partial class Accounts
         {
             var first = profiles[winner];
             var second = profiles[loser];
+            var now = DateTimeOffset.UtcNow;
             var updated = new Dictionary<string, Profile>(profiles, profiles.Comparer)
             {
-                [winner] = first with { Wins = checked(first.Wins + 1) },
-                [loser] = second with { Losses = checked(second.Losses + 1) }
+                [winner] = first with { Wins = checked(first.Wins + 1), RecentDuels = Finished(first, loser, now) },
+                [loser] = second with { Losses = checked(second.Losses + 1), RecentDuels = Finished(second, winner, now) }
             };
             Save(updated);
         }

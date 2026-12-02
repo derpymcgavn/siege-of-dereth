@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Siege of Dereth duels, player standings, and the card atlas.">
   <title>Siege of Dereth</title>
-  <link rel="stylesheet" href="/site.css?v=inked-dereth-pennant">
-  <script src="/site.js" defer></script>
+  <link rel="stylesheet" href="/site.css?v=browser-account">
+  <script src="/site.js?v=browser-account" defer></script>
 </head>
 <body>
   <div class="landscape" aria-hidden="true">
@@ -30,6 +30,8 @@
         <p>Challenge a friend, climb the scoreboard, and browse the cards of Dereth.</p>
         <a class="button primary" id="play-browser" href="/play/" hidden>Play in Browser</a>
         <a class="button primary" href="/atlas">Open Card Atlas</a>
+          <button id="preload-game" type="button" hidden>Preload game data</button>
+          <small id="preload-status" role="status"></small>
       </div>
       <img src="/card-back.png" alt="" width="1024" height="1536" fetchpriority="high">
     </section>
@@ -43,7 +45,7 @@
         <p id="score-status" role="status">Loading standings…</p>
         <div class="table-wrap">
           <table id="scores" hidden>
-            <thead><tr><th scope="col">Rank</th><th scope="col">Player</th><th scope="col">Wins</th><th scope="col">Losses</th></tr></thead>
+            <thead><tr><th scope="col">Rank</th><th scope="col">Player</th><th scope="col">Wins</th><th scope="col">Losses</th><th scope="col">Rating</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
@@ -51,7 +53,8 @@
       <section class="panel paper account" aria-labelledby="account-title">
         <h2 id="account-title"><span class="ribbon-icon account-icon" aria-hidden="true"></span>Player Account</h2>
         <p>Use the same account in the game to record your online duels.</p>
-        <form id="credentials">
+        <div id="guest-account">
+        <form id="credentials" method="post" action="/api/login">
           <label for="username">Username</label>
           <input id="username" name="username" minlength="3" maxlength="20" required autocomplete="username" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{2,19}">
           <label for="password">Password</label>
@@ -62,8 +65,62 @@
             <button type="submit" value="register">Create account</button>
           </div>
         </form>
+        <details id="forgot-account" hidden>
+          <summary>Forgot password?</summary>
+          <form id="forgot-form" method="post" action="/api/recovery/forgot">
+            <label for="forgot-email">Verified recovery email</label>
+            <input id="forgot-email" name="email" type="email" maxlength="254" autocomplete="email" required>
+            <button type="submit">Send reset link</button>
+          </form>
+        </details>
+        <div id="account-captcha" hidden></div>
+        </div>
+        <form id="reset-form" method="post" action="/api/recovery/reset" hidden>
+          <label for="reset-password">New password</label>
+          <input id="reset-password" name="password" type="password" minlength="12" maxlength="128" required autocomplete="new-password">
+          <button type="submit">Reset password</button>
+        </form>
         <button id="sign-out" type="button" hidden>Sign out</button>
+        <details id="recovery-account" hidden>
+          <summary>Recovery email</summary>
+          <p id="recovery-state"></p>
+          <form id="recovery-form" method="post" action="/api/recovery/email">
+            <label for="recovery-email">Email address</label>
+            <input id="recovery-email" name="email" type="email" maxlength="254" autocomplete="email" required>
+            <label for="recovery-password">Current password</label>
+            <input id="recovery-password" name="password" type="password" minlength="12" maxlength="128" autocomplete="current-password" required>
+            <button type="submit">Send verification link</button>
+          </form>
+        </details>
+        <details id="link-game" hidden>
+          <summary>Connect the desktop game</summary>
+          <button id="get-game-code" type="button">Generate sign-in code</button>
+          <label for="game-code" id="game-code-label" hidden>Copy to the desktop game within five minutes</label>
+          <input id="game-code" readonly hidden>
+        </details>
         <p id="account-status" role="status"></p>
+      </section>
+      <section class="panel paper" id="duel-feedback" aria-labelledby="feedback-title" hidden>
+        <div class="panel-head">
+          <h2 id="feedback-title">Duel feedback</h2>
+          <button id="refresh-feedback" type="button">Refresh</button>
+        </div>
+        <p id="feedback-status" role="status"></p>
+        <form id="feedback-form" method="post" action="/api/feedback" hidden>
+          <label for="feedback-opponent">Recent opponent</label>
+          <select id="feedback-opponent" name="opponent" required></select>
+          <label for="feedback-stars">Rating</label>
+          <select id="feedback-stars" name="stars" required>
+            <option value="">Select a rating</option>
+            <option value="5">5 stars</option><option value="4">4 stars</option><option value="3">3 stars</option>
+            <option value="2">2 stars</option><option value="1">1 star</option>
+          </select>
+          <label for="feedback-comment">Private comment (optional)</label>
+          <textarea id="feedback-comment" name="comment" maxlength="240" rows="3"></textarea>
+          <button type="submit">Send feedback</button>
+        </form>
+        <h3>Feedback you received</h3>
+        <ul id="received-feedback"></ul>
       </section>
     </div>
   </main>
