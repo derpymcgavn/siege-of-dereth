@@ -28,3 +28,7 @@ The relay holds two-player invite rooms in memory and forwards game packets. The
 Accounts and standings live in the server's private data folder. The official game only sends account tokens to the Derptide relay. Both signed-in players must report the same winner for a result to count, and the host still runs the rules. The scoreboard is for casual play.
 
 See the [Derptide deployment guide](deploy/README.md) for the Caddy site block and DNS setup used for the shared relay.
+
+## Build the hosted Card Atlas
+
+With Pillow installed, run `python relay/atlas/build.py <capture-directory>` from the project root. The capture directory needs the Godot card capture `manifest.json` and one `<card-key>.webp` file per card. Build the Atlas before publishing the relay. The generated page and its versioned artwork are published together from `relay/wwwroot`. Keep any previously deployed art revision available while its Atlas page may still be open.

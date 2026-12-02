@@ -1,4 +1,5 @@
 using System.Threading.RateLimiting;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 
@@ -47,6 +48,20 @@ internal static class Portal
         app.MapGet("/site.js", () => Page("site.js", "text/javascript; charset=utf-8"));
         app.MapGet("/card-back.png", () => Page("card-back.png", "image/png"));
         app.MapGet("/atlas", () => Page("atlas.html", "text/html; charset=utf-8"));
+        app.MapGet("/api/atlas/art/{version}/{size}/{key}.webp",
+            (string version, string size, string key, HttpContext context) =>
+            {
+                if (!Regex.IsMatch(version, @"\A[a-f0-9]{16}\z") ||
+                    size is not ("thumb" or "detail") ||
+                    !Regex.IsMatch(key, @"\A[A-Za-z0-9_]{1,100}\z"))
+                    return Results.NotFound();
+
+                var path = Path.Combine(web, "atlas-art", version, size, key + ".webp");
+                if (!File.Exists(path)) return Results.NotFound();
+
+                context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+                return Results.File(path, "image/webp", lastModified: File.GetLastWriteTimeUtc(path));
+            });
         app.MapGet("/api/rooms", () => Results.Ok(rooms.List()));
         app.MapGet("/api/scoreboard", () => Results.Ok(accounts.Scoreboard()));
         app.MapGet("/api/me", (HttpContext context) => Results.Ok(new { username = accounts.Identify(Token(context)) }));

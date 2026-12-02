@@ -6,6 +6,7 @@
 /relay/obj/
 /relay/data/
 /relay/wwwroot/atlas.html
+/relay/wwwroot/atlas-art/
 /updater/bin/
 /updater/obj/
 *.dat

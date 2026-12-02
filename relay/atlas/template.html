@@ -1,0 +1,614 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Card Atlas · Siege of Dereth</title>
+  __PORTAL_STYLES__
+  <style>
+    .atlas-page {
+      --muted: #62482f;
+      --line: #8e633d65;
+      --green: #2c582c;
+      --blue: #164e7d;
+      --red: #92281c;
+      --violet: #5c3278;
+    }
+    .atlas-page .top nav {
+      width: min(86rem, 94%);
+      left: auto;
+    }
+    .atlas-page .brand { font-size: clamp(1.65rem, 3vw, 3.25rem); }
+    .atlas-page .links { gap: .4rem; }
+    .atlas-page .links a { font-size: clamp(.93rem, 1.35vw, 1.2rem); }
+    .atlas-page .links a[aria-current="page"] {
+      background: var(--hatching), linear-gradient(135deg, #9f2d24, #741815);
+      color: var(--cream);
+    }
+    .atlas-page .shell, .atlas-page footer {
+      width: min(80rem, 91%);
+      left: auto;
+    }
+    .atlas-page .shell { gap: 1.15rem; }
+    .atlas-hero {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1.2rem 2rem;
+      justify-content: space-between;
+      align-items: end;
+      padding: clamp(1.5rem, 3.3vw, 2.7rem);
+      background: linear-gradient(90deg, #f7d9a7d9 32%, #f7d9a797 100%),
+        var(--hero-illustration, none) right center / cover no-repeat, var(--paper);
+    }
+    .atlas-page h1, .atlas-page h2, .atlas-page h3, .atlas-page p { margin: 0; }
+    .atlas-page h1, .atlas-page h2, .atlas-page h3 {
+      font-family: var(--display);
+      font-style: italic;
+      line-height: 1.1;
+    }
+    .atlas-page h1 {
+      color: var(--deep-ink);
+      font-size: clamp(2.6rem, 5.5vw, 5rem);
+      letter-spacing: -.06em;
+      text-shadow: 1px 1px var(--deep-ink);
+    }
+    .atlas-page h2 { font-size: clamp(1.55rem, 2.6vw, 2.3rem); }
+    .atlas-page h3 { font-size: 1.2rem; }
+    .atlas-hero p { margin-top: .55rem; max-width: 42ch; }
+    .totals { display: flex; flex-wrap: wrap; gap: .5rem; }
+    .totals > div {
+      min-width: 5.15rem;
+      padding: .35rem .68rem;
+      background: #ffebbbd9;
+      border: 1px solid #765025;
+      box-shadow: inset 0 0 0 2px #ffdc9c;
+      border-radius: .25rem;
+    }
+    .totals strong {
+      display: block;
+      color: #712118;
+      font: italic 800 1.6rem/1.05 var(--display);
+    }
+    .totals span { font-size: .88rem; color: var(--muted); }
+    .filter-panel, #gaps { padding: clamp(1.15rem, 2.45vw, 1.9rem); }
+    .filters {
+      display: grid;
+      grid-template-columns: minmax(0, 1.6fr) repeat(6, minmax(0, 1fr));
+      gap: .55rem;
+      align-items: end;
+    }
+    .filters label {
+      display: grid;
+      gap: .25rem;
+      margin: 0;
+      min-width: 0;
+      font-size: .89rem;
+    }
+    .filters input, .filters select {
+      min-width: 0;
+      width: 100%;
+      height: 2.5rem;
+      padding: .35rem .5rem;
+      background: #fff4da;
+      border: 1px solid #825c3a;
+      border-radius: .2rem;
+      color: var(--ink);
+      font: 1rem/1.25 Georgia, serif;
+    }
+    .filters select { cursor: pointer; }
+    .atlas-page select:focus-visible { outline: 3px solid #245b92; outline-offset: 3px; }
+    .resultbar, .resultbar .extra, .toggle, .atlas-more {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: .55rem .9rem;
+    }
+    .resultbar {
+      justify-content: space-between;
+      margin-top: .8rem;
+      padding-top: .65rem;
+      border-top: 1px solid var(--line);
+    }
+    .toggle { margin: 0; gap: .4rem; cursor: pointer; }
+    .toggle input { width: auto; height: auto; margin: 0; accent-color: var(--red); }
+    #cards-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(9.4rem, 45%), 1fr));
+      gap: .85rem;
+      margin: .95rem 0;
+    }
+    .atlas-page .tile {
+      display: block;
+      min-width: 0;
+      width: 100%;
+      padding: .44rem;
+      border-radius: .5rem;
+      background: linear-gradient(155deg, #f4cd8b, #e1ad67);
+      box-shadow: inset 0 0 0 1px #ffebaf, 2px 3px 0 var(--deep-ink);
+      text-align: left;
+      font-style: normal;
+    }
+    .atlas-page .tile:focus-visible {
+      outline-color: #fff0b3;
+      outline-offset: 4px;
+    }
+    .tile img {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 366 / 512;
+      object-fit: contain;
+      border-radius: .32rem;
+      background: #241e23;
+    }
+    .tile strong {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      min-height: 2.25em;
+      margin: .48rem .18rem .22rem;
+      line-height: 1.13;
+      overflow: hidden;
+    }
+    .tile small {
+      margin: 0 .18rem .15rem;
+      color: #52391f;
+      font: .82rem/1.15 Georgia, serif;
+      overflow-wrap: anywhere;
+    }
+    .atlas-page .empty { padding: 1.35rem; }
+    .atlas-more { justify-content: center; }
+    .atlas-more p { color: var(--cream); text-shadow: 1px 2px var(--deep-ink); }
+    .atlas-page .green { color: var(--green); }
+    .atlas-page .blue { color: var(--blue); }
+    .atlas-page .red { color: var(--red); }
+    .atlas-page .violet { color: var(--violet); }
+    #gaps > p, .audit-section > p { margin: .55rem 0 1rem; }
+    .audit-section { margin-top: 1.55rem; }
+    .priorities { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .85rem; }
+    .priority, .comparison, .coverage {
+      min-width: 0;
+      border: 1px solid #946737;
+      border-radius: .32rem;
+      padding: .9rem 1rem;
+      background: #ffebc3ba;
+    }
+    .priority { --edge: #90652c; border-left: 4px solid var(--edge); }
+    .priority[data-color=blue] { --edge: var(--blue); }
+    .priority[data-color=red] { --edge: var(--red); }
+    .priority[data-color=green] { --edge: var(--green); }
+    .priority[data-color=violet] { --edge: var(--violet); }
+    .priority p { margin-top: .55rem; }
+    .priority button { margin-top: .8rem; }
+    .coverage { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .7rem; }
+    .coverage p { margin-top: .25rem; }
+    .table-scroll { overflow-x: auto; }
+    .atlas-page table { font-variant-numeric: tabular-nums; }
+    .atlas-page th, .atlas-page td { text-align: center; white-space: nowrap; }
+    .atlas-page th:first-child { text-align: left; }
+    td button { min-width: 2.4rem; padding: .22rem .45rem; }
+    .costs { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: 1rem; }
+    .costs p { display: flex; justify-content: space-between; gap: .5rem; margin-top: .35rem; }
+    meter { width: 100%; height: .7rem; accent-color: var(--green); }
+    meter::-webkit-meter-optimum-value { background: currentColor; }
+    #detail {
+      width: min(52rem, calc(100vw - 1.5rem));
+      max-height: 91dvh;
+      padding: .25rem;
+      background: linear-gradient(120deg, #f8dca8, var(--paper));
+      color: var(--ink);
+      border: 3px solid var(--deep-ink);
+      border-radius: .7rem;
+      box-shadow: inset 0 0 0 3px var(--gold), inset 0 0 0 5px var(--ink);
+    }
+    #detail::backdrop { background: #081221dd; }
+    .dialog-body {
+      display: grid;
+      grid-template-columns: minmax(0, .87fr) minmax(0, 1fr);
+      gap: 1.3rem;
+      padding: 1rem 1.25rem 1.35rem;
+    }
+    .dialog-body img { width: 100%; height: auto; max-height: 66vh; object-fit: contain; }
+    .dialog-controls {
+      display: flex;
+      justify-content: space-between;
+      gap: .5rem;
+      padding: .75rem 1.25rem;
+      border-bottom: 1px solid var(--line);
+    }
+    .dialog-controls > div { display: flex; gap: .5rem; }
+    #detail-type { margin: .4rem 0 .7rem; }
+    #detail-rules { white-space: pre-line; overflow-wrap: anywhere; }
+    #detail-rules abbr { cursor: help; text-underline-offset: .2em; }
+    #detail-uses { list-style: none; padding: 0; margin: .45rem 0 0; }
+    #detail-uses button { margin: .2rem 0; text-align: left; font-size: .88rem; }
+    .atlas-page .preset-heading { margin-top: 1.05rem; }
+    @media (max-width: 70rem) {
+      .atlas-page .top nav { flex-wrap: wrap; }
+      .filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .search { grid-column: span 2; }
+    }
+    @media (max-width: 39rem) {
+      .atlas-page .shell { width: 90%; }
+      .atlas-page .top nav { width: 90%; }
+      .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .priorities, .coverage, .dialog-body { grid-template-columns: 1fr; }
+      .dialog-body img { max-height: 47dvh; }
+      .coverage button { justify-self: start; }
+      #cards-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
+    }
+  </style>
+</head>
+<body class="atlas-page">
+  <div class="landscape" aria-hidden="true">
+    <div class="landscape-art"><span class="pennant-crest dereth-mark"></span></div>
+  </div>
+  <header class="top">
+    <nav aria-label="Main navigation">
+      <a class="brand" href="__PORTAL_HOME__"><span class="crest dereth-mark" aria-hidden="true"></span>Siege of Dereth</a>
+      <div class="links">
+        <a href="__PORTAL_HOME__#scoreboard">Scoreboard</a>
+        <a id="nav-cards" href="#cards">Cards</a>
+        <a id="nav-gaps" href="#gaps">Set Gaps</a>
+        <a href="https://github.com/derpymcgavn/siege-of-dereth">Source Code</a>
+        <a class="download" href="https://github.com/derpymcgavn/siege-of-dereth/releases/latest">Download Game</a>
+      </div>
+    </nav>
+  </header>
+  <main class="shell">
+    <section class="atlas-hero paper" aria-labelledby="atlas-title">
+      <div>
+        <h1 id="atlas-title">Card Atlas</h1>
+        <p>Browse the current set, see which decks use each card, and spot what’s missing.</p>
+      </div>
+      <div class="totals" id="totals"></div>
+    </section>
+    <section id="catalog" aria-label="Card collection">
+      <div class="filter-panel paper">
+        <div class="filters">
+          <label class="search">Search<input type="search" id="search" placeholder="Name, type, or rules"></label>
+          <label>Mana color<select id="color"></select></label>
+          <label>Card type<select id="type"></select></label>
+          <label>Combat feat<select id="feat"></select></label>
+          <label>Story<select id="story"></select></label>
+          <label>Preset deck<select id="deck"></select></label>
+          <label>Sort by<select id="sort"><option value="collection">Collection order</option><option value="name">Name A–Z</option><option value="cost">Mana cost</option><option value="usage">Most used in presets</option></select></label>
+        </div>
+        <div class="resultbar">
+          <p id="results" aria-live="polite"></p>
+          <div class="extra">
+            <label class="toggle"><input type="checkbox" id="unused"> Outside presets</label>
+            <button id="reset" type="button">Reset filters</button>
+          </div>
+        </div>
+      </div>
+      <div id="cards-grid"></div>
+      <p class="empty paper" id="empty" hidden>No cards match these filters.</p>
+      <div class="atlas-more" id="more" hidden>
+        <button class="primary" id="load-more" type="button">Load more cards</button>
+        <p id="shown" role="status"></p>
+      </div>
+    </section>
+    <section class="paper" id="gaps" hidden aria-labelledby="gap-title">
+      <h2 id="gap-title">Where the set needs more</h2>
+      <p>Priorities from the current card pool and rules. Card counts measure coverage. Playtests will tell us how strong each option is.</p>
+      <div class="priorities" id="priorities"></div>
+      <section class="audit-section" aria-labelledby="mix-title">
+        <h2 id="mix-title">Card mix by color</h2>
+        <p>Choose a count to see those cards. Legendary creatures count as summons here.</p>
+        <div class="comparison table-scroll" id="mix"></div>
+      </section>
+      <section class="audit-section" aria-labelledby="curve-title">
+        <h2 id="curve-title">Summon mana curve</h2>
+        <p>Each bar uses the same scale, so the colors are directly comparable.</p>
+        <div class="comparison costs" id="costs"></div>
+      </section>
+      <section class="audit-section coverage" id="coverage" aria-label="Preset deck coverage"></section>
+    </section>
+  </main>
+  <footer><p>Siege of Dereth <span aria-hidden="true">·</span> An Asheron’s Call fan project</p></footer>
+  <dialog id="detail" aria-labelledby="detail-name">
+    <div class="dialog-controls">
+      <div>
+        <button type="button" id="previous" aria-label="Previous card">←</button>
+        <button type="button" id="next" aria-label="Next card">→</button>
+      </div>
+      <form method="dialog"><button type="submit">Close</button></form>
+    </div>
+    <div class="dialog-body">
+      <img id="detail-art" width="366" height="512" alt="" decoding="async">
+      <div>
+        <h2 id="detail-name"></h2>
+        <p id="detail-type"></p>
+        <p id="detail-rules"></p>
+        <h3 class="preset-heading">Preset appearances</h3>
+        <ul id="detail-uses"></ul>
+        <p id="detail-unused" hidden>This card is available in the collection.</p>
+      </div>
+    </div>
+  </dialog>
+  <script type="application/json" id="atlas-data">__ATLAS_DATA__</script>
+  <script>
+    'use strict';
+    const { cards, decks, art, artVersion, sources, keywords = {} } = JSON.parse(document.querySelector('#atlas-data').textContent);
+    const descriptions = new Map(Object.entries(keywords).map(([word, hint]) => [word.toLowerCase(), hint]));
+    const terms = descriptions.size ? new RegExp('\\b(?:' + Object.keys(keywords).join('|') + ')\\b', 'gi') : null;
+    const colors = [...new Set(cards.map(card => card.color))];
+    const groups = {
+      town: 'Mana lands', unit: 'Summons', artifact: 'Artifacts',
+      enchantment: 'Persistent enchantments', sorcery: 'Sorceries', other: 'Other spells'
+    };
+    const groupOf = card => Object.hasOwn(groups, card.kind) ? card.kind : 'other';
+    const title = value => value.slice(0, 1).toUpperCase() + value.slice(1);
+    const escape = value => String(value).replace(/[&<>"']/g, ch => (
+      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
+    ));
+    const normalize = value => value.toLowerCase().normalize('NFKD').replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+    const get = id => document.getElementById(id);
+    const uses = new Map(cards.map(card => [card.key, decks.flatMap((deck, index) => {
+      const copies = deck.cards[card.key] || 0;
+      const home = deck.home === card.key;
+      return copies || home ? [{ index, copies, home }] : [];
+    })]));
+    const cardByKey = new Map(cards.map(card => [card.key, card]));
+    const cardFeats = card => [...new Set([...card.feat.split(' · '), card.hive_feat].filter(Boolean).map(feat => feat.replace(/^Venom \d+$/, 'Venom')))];
+    const findText = new Map(cards.map(card => [card.key, normalize([card.name, card.color, card.type, card.family, card.story, card.rules, card.feat, cardFeats(card).includes('Venom') ? 'poison' : '', card.menhir ? 'menhir ring mana land' : ''].join(' '))]));
+    const cardCount = (color, group) => cards.filter(card => card.color === color && (!group || groupOf(card) === group)).length;
+    const unused = cards.filter(card => uses.get(card.key).length === 0);
+    const option = (label, value) => new Option(label, value);
+    const filters = ['search', 'color', 'type', 'feat', 'story', 'deck', 'sort', 'unused'].map(get);
+    const pageSize = artVersion ? 36 : cards.length;
+    const artSource = (card, size) => artVersion
+      ? `/api/atlas/art/${artVersion}/${size}/${card.key}.webp`
+      : art[card.key];
+    const thumbnails = artVersion && 'IntersectionObserver' in window
+      ? new IntersectionObserver((entries, observer) => {
+          for (const { target, isIntersecting } of entries) {
+            if (!isIntersecting) continue;
+            observer.unobserve(target);
+            target.src = target.dataset.thumb;
+            delete target.dataset.thumb;
+          }
+        }, { rootMargin: '240px 0px' })
+      : null;
+    let visible = [];
+    let detailIndex = -1;
+    let shown = 0;
+    let collectionRendered = false;
+    let auditRendered = false;
+
+    get('totals').innerHTML = [
+      [cards.length, 'cards'], [decks.length, 'preset decks'], [cards.filter(card => card.legend).length, 'legends']
+    ].map(([count, label]) => `<div><strong>${count}</strong><span>${label}</span></div>`).join('');
+    get('color').add(option('All colors', ''));
+    colors.forEach(color => get('color').add(option(`${title(color)} (${cardCount(color)})`, color)));
+    get('type').add(option('All types', ''));
+    Object.entries(groups).forEach(([key, label]) => get('type').add(option(label, key)));
+    get('type').add(option('Legends', 'legend'));
+    get('type').add(option('Menhir Rings', 'menhir'));
+    get('feat').add(option('All feats', ''));
+    [...new Set(cards.flatMap(cardFeats))].sort().forEach(feat => get('feat').add(option(feat, feat)));
+    get('story').add(option('All stories', ''));
+    [...new Set(cards.map(card => card.story).filter(Boolean))].sort().forEach(story => get('story').add(option(story, story)));
+    get('deck').add(option('All presets', ''));
+    decks.forEach((deck, index) => get('deck').add(option(deck.name, index)));
+
+    function renderCards() {
+      const terms = normalize(get('search').value).split(' ').filter(Boolean);
+      const color = get('color').value;
+      const type = get('type').value;
+      const feat = get('feat').value;
+      const story = get('story').value;
+      const deckValue = get('deck').value;
+      const selectedDeck = deckValue === '' ? null : decks[Number(deckValue)];
+      const sort = get('sort').value;
+      visible = cards.filter(card => {
+        const matchesType = type === 'legend' ? card.legend : type === 'menhir' ? card.menhir : groupOf(card) === type;
+        return (!color || card.color === color) && (!type || matchesType)
+          && (!feat || cardFeats(card).includes(feat))
+          && (!story || card.story === story)
+          && (!selectedDeck || Boolean(selectedDeck.cards[card.key]) || selectedDeck.home === card.key)
+          && (!get('unused').checked || uses.get(card.key).length === 0)
+          && terms.every(term => findText.get(card.key).includes(term));
+      });
+      if (sort === 'name') visible.sort((a, b) => a.name.localeCompare(b.name));
+      if (sort === 'cost') visible.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+      if (sort === 'usage') visible.sort((a, b) => uses.get(b.key).length - uses.get(a.key).length || a.name.localeCompare(b.name));
+      get('results').textContent = `${visible.length} of ${cards.length} cards` + (selectedDeck
+        ? ` · ${selectedDeck.total}-card deck · Starts at ${cardByKey.get(selectedDeck.home).name}` : '');
+      get('empty').hidden = visible.length > 0;
+      thumbnails?.disconnect();
+      get('cards-grid').replaceChildren();
+      collectionRendered = true;
+      shown = 0;
+      appendCards();
+    }
+
+    function appendCards() {
+      const deckValue = get('deck').value;
+      const selectedDeck = deckValue === '' ? null : decks[Number(deckValue)];
+      const end = Math.min(shown + pageSize, visible.length);
+      const tiles = visible.slice(shown, end).map((card, offset) => {
+        const deckCopies = selectedDeck ? selectedDeck.cards[card.key] || 0 : 0;
+        const isHome = selectedDeck?.home === card.key;
+        const caption = selectedDeck
+          ? [isHome ? 'Starting location' : '', deckCopies ? `${deckCopies} in deck` : ''].filter(Boolean).join(' · ')
+          : card.kind === 'town' ? 'Mana land' : `${card.type} · ${card.cost} mana`;
+        const index = shown + offset;
+        return `<button class="tile" type="button" data-card="${index}" aria-label="Inspect ${escape(card.name)}">
+          <img ${thumbnails ? 'data-thumb' : 'src'}="${escape(artSource(card, 'thumb'))}"
+            width="366" height="512" alt="" loading="lazy" decoding="async">
+          <strong>${escape(card.name)}</strong><small>${escape(caption)}</small></button>`;
+      }).join('');
+      const grid = get('cards-grid');
+      grid.insertAdjacentHTML('beforeend', tiles);
+      if (thumbnails) {
+        for (let index = shown; index < end; index++) {
+          thumbnails.observe(grid.children[index].querySelector('img'));
+        }
+      }
+      shown = end;
+      get('more').hidden = visible.length <= pageSize;
+      get('load-more').hidden = shown >= visible.length;
+      get('shown').textContent = `Showing ${shown} of ${visible.length}`;
+    }
+
+    function resetFilters() {
+      ['search', 'color', 'type', 'feat', 'story', 'deck'].forEach(id => { get(id).value = ''; });
+      get('sort').value = 'collection';
+      get('unused').checked = false;
+    }
+
+    function setTab() {
+      const showGaps = location.hash === '#gaps';
+      get('catalog').hidden = showGaps;
+      get('gaps').hidden = !showGaps;
+      if (showGaps && !auditRendered) {
+        renderAudit();
+        auditRendered = true;
+      }
+      if (!showGaps && !collectionRendered) renderCards();
+      ['cards', 'gaps'].forEach(section => {
+        const link = get('nav-' + section);
+        if ((section === 'gaps') === showGaps) link.setAttribute('aria-current', 'page');
+        else link.removeAttribute('aria-current');
+      });
+    }
+
+    function showCollection({ color = '', type = '', feat = '', story = '', deck = '', search = '', unused = false } = {}) {
+      resetFilters();
+      get('color').value = color;
+      get('type').value = type;
+      get('feat').value = feat;
+      get('story').value = story;
+      get('deck').value = deck;
+      get('search').value = search;
+      get('unused').checked = unused;
+      collectionRendered = false;
+      location.hash = 'cards';
+      setTab();
+      get('catalog').scrollIntoView();
+    }
+
+    function inspect(index) {
+      const card = visible[index];
+      if (!card) return;
+      detailIndex = index;
+      get('detail-name').textContent = card.name;
+      get('detail-type').className = card.color;
+      get('detail-type').textContent = [title(card.color), card.type, card.kind === 'town' ? '' : `${card.cost} mana`, card.story].filter(Boolean).join(' · ');
+      get('detail-rules').replaceChildren();
+      let start = 0;
+      for (const match of terms ? card.rules.matchAll(terms) : []) {
+        const term = document.createElement('abbr');
+        term.textContent = match[0];
+        term.title = descriptions.get(match[0].toLowerCase());
+        get('detail-rules').append(card.rules.slice(start, match.index), term);
+        start = match.index + match[0].length;
+      }
+      get('detail-rules').append(card.rules.slice(start));
+      get('detail-art').src = artSource(card, 'detail');
+      get('detail-art').alt = `${card.name} card face`;
+      get('previous').disabled = index === 0;
+      get('next').disabled = index === visible.length - 1;
+      const appearance = uses.get(card.key);
+      get('detail-unused').hidden = appearance.length !== 0;
+      get('detail-uses').innerHTML = appearance.map(({ index, copies, home }) => {
+        const quantities = [home ? 'starting location' : '', copies ? `${copies}×` : ''].filter(Boolean).join(', ');
+        return `<li><button type="button" data-deck="${index}">${escape(decks[index].name)} · ${quantities}</button></li>`;
+      }).join('');
+      if (!get('detail').open) get('detail').showModal();
+      get('detail').scrollTop = 0;
+    }
+
+    function renderAudit() {
+      const enchantments = cards.filter(card => card.kind === 'enchantment').length;
+      const artifacts = cards.filter(card => card.kind === 'artifact').length;
+      const feats = (color, feat) => cards.filter(card => card.color === color && card.kind === 'unit' && cardFeats(card).includes(feat)).length;
+      const families = (color, family) => cards.filter(card => card.color === color && card.family === family).length;
+      const priority = (name, evidence, proposal, label, filter = {}) => `
+        <article class="priority" data-color="${filter.color || ''}">
+          <h3>${escape(name)}</h3><p>${escape(evidence)}</p><p><strong>Next addition</strong> ${escape(proposal)}</p>
+          <button type="button" data-browse="${escape(JSON.stringify(filter))}">${escape(label)}</button>
+        </article>`;
+      get('priorities').innerHTML = [
+        priority('Test the two Nullify spells',
+          `${sources.nullifyCreature} answers the ${enchantments} persistent enchantments. ${sources.nullifyItem} can destroy a card in the opposing artifact row, from a pool of ${artifacts} artifacts.`,
+          'Start by testing two or three copies across your decks. If one color ends up controlling every permanent, try a narrower answer in another color.',
+          'See both Nullify spells', { search: 'nullify' }),
+        priority('Blue controls the lanes',
+          'Belly of Lead binds a summon, Portal Recall clears its lane, and Devour All Magic Other counters the opponent’s next spell.',
+          'Try a control payoff that rewards binding or recalling enemy summons.',
+          'See blue sorceries', { color: 'blue', type: 'sorcery' }),
+        priority('Red Shadows have an attack payoff',
+          `Red has ${feats('red', 'Rush')} Rush summons and ${families('red', 'Shadow')} Shadows. Shadow Lieutenant boosts the others when it attacks.`,
+          'Check how often the Lieutenant can attack before the rest of the lane line-up. A durable two-mana Shadow would give it a partner.',
+          'See red summons', { color: 'red', type: 'unit' }),
+        priority('Green can protect and heal its board',
+          `Might of the Lugians grants your current summons +2 attack and Breakthrough for the turn. Green has ${feats('green', 'Breakthrough')} printed Breakthrough summons.`,
+          'Try a narrower payoff that rewards keeping a full line of Aun alive.',
+          'See green cards', { color: 'green' }),
+        priority('Poison pressures from the air',
+          'Venom can win at ten poison counters. Airborne Phyntos Wasps fly past ground summons and archers with Skyguard can block them.',
+          'Play Blackmire Venom against Glenden Sky Patrol to gauge how many affordable Skyguard answers each color needs.',
+          'See Venom summons', { feat: 'Venom' }),
+        priority('Violet has late-game anchors',
+          `Hoshino Kei and Geraine IV give violet different finishers. Violet has ${cardCount('violet', 'town')} mana locations, and the Book of Eibhil adds a relic that punishes blockers over time.`,
+          'Compare Hoshino’s warded line with the Book’s recovery plan and check whether each rewards a different curve.',
+          'See the Dericost story', { story: 'Dericost and the Book of Eibhil' })
+      ].join('');
+      get('mix').innerHTML = `<table aria-label="Card counts by mana color and type">
+        <thead><tr><th scope="col">Type</th>${colors.map(c => `<th scope="col" class="${c}">${title(c)}</th>`).join('')}<th scope="col">Total</th></tr></thead>
+        <tbody>${Object.entries(groups).map(([key, label]) => {
+          const counts = colors.map(c => cardCount(c, key));
+          return `<tr><th scope="row">${label}</th>${counts.map((count, i) =>
+            `<td><button type="button" class="${colors[i]}" data-browse='${JSON.stringify({ color: colors[i], type: key })}'
+            aria-label="${count} ${colors[i]} ${label}">${count}</button></td>`).join('')}<td>${counts.reduce((a, b) => a + b, 0)}</td></tr>`;
+        }).join('')}<tr><th scope="row">Total</th>${colors.map(c => `<td>${cardCount(c)}</td>`).join('')}<td>${cards.length}</td></tr></tbody></table>`;
+      const bands = [[1, 2], [3, 4], [5, Infinity]];
+      const curve = colors.map(color => bands.map(([from, to]) =>
+        cards.filter(card => card.color === color && card.kind === 'unit' && card.cost >= from && card.cost <= to).length));
+      const max = Math.max(...curve.flat());
+      get('costs').innerHTML = colors.map((color, i) => `<div>
+        <h3 class="${color}">${title(color)}</h3>
+        ${curve[i].map((count, j) => `<p><span>${['1–2 mana', '3–4 mana', '5+ mana'][j]}</span><strong>${count}</strong></p>
+          <meter class="${color}" min="0" max="${max}" value="${count}" aria-label="${title(color)} ${['one or two', 'three or four', 'five or more'][j]} mana summons"></meter>`).join('')}
+        </div>`).join('');
+      get('coverage').innerHTML = `<div><h3>Preset deck coverage</h3>
+        <p>${cards.length - unused.length} of ${cards.length} cards appear in the ${decks.length} built-in decks, counting starting locations.
+        ${unused.length === 1 ? `${escape(unused[0].name)} is the only unused card.` : `${unused.length} sit outside those decks.`}</p></div>
+        <button type="button" data-browse='{"unused":true}'>See cards outside presets</button>`;
+    }
+
+    filters.forEach(input => input.addEventListener(input.id === 'search' ? 'input' : 'change', renderCards));
+    get('reset').addEventListener('click', () => { resetFilters(); renderCards(); });
+    get('load-more').addEventListener('click', () => {
+      const firstNewCard = shown;
+      appendCards();
+      get('cards-grid').children[firstNewCard]?.focus();
+    });
+    get('cards-grid').addEventListener('click', event => {
+      const button = event.target.closest('[data-card]');
+      if (button) inspect(Number(button.dataset.card));
+    });
+    get('previous').addEventListener('click', () => inspect(detailIndex - 1));
+    get('next').addEventListener('click', () => inspect(detailIndex + 1));
+    get('detail').addEventListener('keydown', event => {
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        inspect(detailIndex + (event.key === 'ArrowLeft' ? -1 : 1));
+      }
+    });
+    get('detail-uses').addEventListener('click', event => {
+      const button = event.target.closest('[data-deck]');
+      if (button) { get('detail').close(); showCollection({ deck: button.dataset.deck }); }
+    });
+    get('gaps').addEventListener('click', event => {
+      const button = event.target.closest('[data-browse]');
+      if (button) showCollection(JSON.parse(button.dataset.browse));
+    });
+    window.addEventListener('hashchange', setTab);
+    setTab();
+  </script>
+</body>
+</html>
