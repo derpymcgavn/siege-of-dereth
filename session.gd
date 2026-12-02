@@ -4,7 +4,7 @@ const Catalog := preload("res://catalog.gd")
 const GameRules := preload("res://match_rules.gd")
 const Battlefields := preload("res://battlefields.gd")
 const RelayClient := preload("res://relay_client.gd")
-const PROTOCOL := 24
+const PROTOCOL := 25
 const DEFAULT_PORT := 27881
 const PORTAL := "https://siege.derptide.net"
 const OFFICIAL_RELAY := "wss://siege.derptide.net/duel"
@@ -26,12 +26,24 @@ var relay: RelayClient
 var relay_url := ""
 var invite := ""
 var account_token := ""
+var browser_account := false
 var official_score := false
 var reported := false
 
 static func default_relay() -> String:
+	if OS.has_feature("web"):
+		var location := JavaScriptBridge.get_interface("location")
+		if location != null and str(location.hostname) in ["127.0.0.1", "localhost"]:
+			return "ws://%s/duel" % str(location.host)
+		return OFFICIAL_RELAY
 	var configured := OS.get_environment("SIEGE_RELAY").strip_edges()
 	return configured if RelayClient.valid_url(configured) else OFFICIAL_RELAY
+
+static func portal_url() -> String:
+	if OS.has_feature("web"):
+		var location := JavaScriptBridge.get_interface("location")
+		if location != null: return str(location.origin)
+	return PORTAL
 
 func _ready() -> void:
 	multiplayer.connected_to_server.connect(_joined)
@@ -127,7 +139,7 @@ func _open_relay(deck: Dictionary, url: String, code: String, site: String, list
 		_set_message("Could not open the relay. " + error_string(error))
 		return
 	relay_url = url
-	official_score = not token.is_empty()
+	official_score = not token.is_empty() or (browser_account and url == default_relay())
 	mode = "host" if code.is_empty() else "guest"
 	local_seat = 0 if mode == "host" else 1
 	local_deck = _network_deck(deck)

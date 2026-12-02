@@ -1,0 +1,82 @@
+"""Export the browser game with smaller card portraits and its native 3D scenes."""
+
+import argparse
+import gzip
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+from PIL import Image
+
+
+PROJECT = Path(__file__).resolve().parents[1]
+CORE_ARENA = {
+    "obsidian-span", "royal-hive", "frost-haven", "lost-light-halls", "green-mire", "drudge-fort",
+    "dereth-graveyard", "defeat-cues", "elysa", "gaerlan", "guard", "rebel", "archer",
+    "scout", "vanguard", "cinder", "inferno", "frost", "granite", "harbinger", "ice-golem",
+    "sandstone_golem", "water_golem", "grave_jester", "rytheran_legend", "pyre_skeleton",
+    "corrupted_dread", "wight_captain", "wight_blade_sorcerer", "corrupted_pyre_oak", "deathtail",
+    "grave_rat", "chicken", "rytherans_apprentice", "spectral_archer", "olthoi_worker", "olthoi_soldier",
+    "card-item-ornate_bone_key", "mayor_of_frost_haven", "young_olthoi_queen", "guardian_lost_light",
+}
+
+
+def core_native(name):
+    return name in CORE_ARENA or name.startswith(("menhir-", "audio-", "drudge_", "card-item-jester_"))
+
+
+def copy_project(stage):
+    shutil.copytree(PROJECT, stage, ignore=shutil.ignore_patterns(
+        ".git", ".godot", "build", "exports", "relay", "updater", "web",
+    ))
+    for portrait in (stage / "assets").glob("card-*.png"):
+        with Image.open(portrait) as source:
+            if source.width <= 512 and source.height <= 384:
+                continue
+            card = source.copy()
+        card.thumbnail((512, 384), Image.Resampling.LANCZOS)
+        card.save(portrait, optimize=True)
+
+
+def build(godot, output, scratch):
+    output.mkdir(parents=True, exist_ok=True)
+    if scratch:
+        scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="siege-web-", dir=scratch) as temporary:
+        project = Path(temporary) / "project"
+        copy_project(project)
+        command = [str(godot), "--headless", "--path", str(project)]
+        with (output.parent / "web-build.log").open("wb") as log:
+            extra = [
+                model for model in (project / "assets/arena").glob("*.res")
+                if not core_native(model.stem) and model.stem not in {"terrain", "ray-generation", "ray-hit", "ray-miss"}
+            ]
+            index = Path(temporary) / "native-list.txt"
+            index.write_text("\n".join(model.as_posix() for model in extra), encoding="utf-8", newline="\n")
+            subprocess.run(command + ["--script", str(PROJECT / "web/pack_native.gd"), "--",
+                                       str(output / "native-art.pck"), str(index)],
+                           stdout=log, stderr=subprocess.STDOUT, check=True)
+            for model in extra:
+                model.unlink()
+            subprocess.run(command + ["--editor", "--import"], stdout=log, stderr=subprocess.STDOUT, check=True)
+            subprocess.run(command + ["--export-release", "Web", str(output / "index.html")],
+                           stdout=log, stderr=subprocess.STDOUT, check=True)
+    page = output / "index.html"
+    shell = page.read_text(encoding="utf-8")
+    page.write_text(shell.replace("</body>", '<script src="native-art.js"></script>\n</body>'), encoding="utf-8")
+    shutil.copyfile(PROJECT / "web/native-art.js", output / "native-art.js")
+    for name in ("index.wasm", "index.pck"):
+        asset = output / name
+        with asset.open("rb") as source, gzip.open(asset.with_suffix(asset.suffix + ".gz"), "wb", compresslevel=3) as encoded:
+            shutil.copyfileobj(source, encoded)
+        print(f"{name}  {asset.stat().st_size:,} bytes", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--godot", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--scratch", type=Path)
+    args = parser.parse_args()
+    build(args.godot.resolve(), args.output.resolve(), args.scratch.resolve() if args.scratch else None)

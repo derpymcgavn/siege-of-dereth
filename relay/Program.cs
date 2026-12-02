@@ -31,7 +31,7 @@ app.MapGet("/duel", async context =>
         return;
     }
     using var socket = await context.WebSockets.AcceptWebSocketAsync();
-    await rooms.Serve(socket, context.RequestAborted);
+    await rooms.Serve(socket, Portal.DuelCookie(context, app.Environment), context.RequestAborted);
 });
 app.Run();
 
@@ -55,9 +55,10 @@ internal sealed class DuelRooms(Accounts accounts, ILogger logger)
         internal Player? Opponent(Player player) => player == Host ? Guest : Host;
     }
 
-    private sealed class Player(WebSocket socket, CancellationToken cancellation) : IDisposable
+    private sealed class Player(WebSocket socket, string? cookie, CancellationToken cancellation) : IDisposable
     {
         internal WebSocket Socket { get; } = socket;
+        internal string? Cookie { get; } = cookie;
         internal CancellationTokenSource Stop { get; } = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         internal Channel<Packet> Outbox { get; } = Channel.CreateBounded<Packet>(
             new BoundedChannelOptions(24) { SingleReader = true });
@@ -90,9 +91,9 @@ internal sealed class DuelRooms(Accounts accounts, ILogger logger)
                 .Select(room => new { room.Code, host = room.Host.Username ?? "Guest", room.Battlefield }).ToArray();
     }
 
-    internal async Task Serve(WebSocket socket, CancellationToken cancellation)
+    internal async Task Serve(WebSocket socket, string? cookie, CancellationToken cancellation)
     {
-        using var player = new Player(socket, cancellation);
+        using var player = new Player(socket, cookie, cancellation);
         var writer = Write(player);
         var buffer = new byte[MaxBytes];
         long rateWindow = Environment.TickCount64;
@@ -177,7 +178,7 @@ internal sealed class DuelRooms(Accounts accounts, ILogger logger)
             Send(player, new { type = "error", message = "This relay needs a compatible game version." });
             return;
         }
-        player.Username = accounts.Identify(command.Token);
+        player.Username = accounts.Identify(string.IsNullOrEmpty(command.Token) ? player.Cookie : command.Token);
         if (!string.IsNullOrEmpty(command.Token) && player.Username is null)
         {
             Send(player, new { type = "error", message = "Your sign-in expired. Sign in again or play as a guest." });

@@ -21,10 +21,11 @@ static func uses_forward_plus() -> bool:
 
 static func defaults() -> Dictionary:
 	var forward := uses_forward_plus()
+	var browser := OS.has_feature("web")
 	return {
 		"fullscreen": false, "window_size": Vector2i.ZERO,
-		"render_scale": 125 if forward else 100,
-		"msaa": Viewport.MSAA_4X if forward else Viewport.MSAA_2X,
+		"render_scale": 75 if browser else (125 if forward else 100),
+		"msaa": Viewport.MSAA_DISABLED if browser else (Viewport.MSAA_4X if forward else Viewport.MSAA_2X),
 		"reflections": 50, "ray_tracing": true,
 	}
 
@@ -66,12 +67,12 @@ static func fits(size: Vector2i, limit: Vector2i) -> bool:
 	return size.x <= limit.x and size.y <= limit.y
 
 static func needs_fit(window: Window) -> bool:
-	if DisplayServer.get_name() == "headless" or window.is_embedded() or window.mode != Window.MODE_WINDOWED: return false
+	if OS.has_feature("web") or DisplayServer.get_name() == "headless" or window.is_embedded() or window.mode != Window.MODE_WINDOWED: return false
 	var work_area := usable_area(window)
 	return work_area.size != Vector2i.ZERO and not fits(window.size, window_limits(work_area))
 
 func apply_window(window: Window) -> void:
-	if DisplayServer.get_name() == "headless" or window.is_embedded(): return
+	if OS.has_feature("web") or DisplayServer.get_name() == "headless" or window.is_embedded(): return
 	var work_area := usable_area(window)
 	if work_area.size == Vector2i.ZERO: return
 	if values.fullscreen:

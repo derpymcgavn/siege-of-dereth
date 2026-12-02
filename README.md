@@ -19,3 +19,7 @@ The Windows game checks GitHub at startup and offers to download and install upd
 Import `project.godot` in Godot 4.7 and press **F5**. The checked-in art and resource files let the game run from the checkout. See [DAT art sources](dat-art-sources.json) for asset provenance and [the play guide](README.txt) for rules, controls, and LAN setup.
 
 The `Windows Desktop` export preset creates an executable and its companion `.pck`. For a command-line rules check, run `godot --headless --path . --script verify_native.gd -- rules`.
+
+## Browser build
+
+Use the standard Godot editor and its single-threaded Web export template. With Pillow installed, run `python web/build.py --godot PATH_TO_GODOT --output PATH_TO_RELAY_WWWROOT/play`. The initial download includes the whole card catalogue, native battlefields, and the new Graveyard models. **Load more 3D models** downloads the separate model pack for the rest of the collection. Keep the files together and serve them through the relay’s `/play/` route. A public Caddy installation also needs `/play /play/*` on its Siege reverse-proxy matcher. Desktop and browser players can share an online room when their game protocol versions match.

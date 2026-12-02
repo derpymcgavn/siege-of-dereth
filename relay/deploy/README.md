@@ -6,6 +6,8 @@ The online-duel address is `wss://siege.derptide.net/duel` once DNS and Caddy ar
 
 To upgrade the existing Derptide relay to the portal release, run `Update-DerptidePortal.ps1` from Administrator PowerShell. The script checks the published relay ZIP, preserves the existing Caddy site definitions, and keeps the account data in `C:\Siege-Relay\data` across updates. Back up that folder on the server. Restarting the relay closes active invite rooms.
 
+To install a browser-enabled relay release, run `Update-DerptidePortal.ps1 -ReleaseTag v0.5.0-web.1 -Browser` on the host. The script adds the Caddy routes for `/play` and checks the public browser page and account service before completing. Players can sign in at `https://siege.derptide.net/` and choose **Play in Browser** to use that account in online duels.
+
 If the running relay already serves versioned Atlas artwork, run `Update-CardAtlas.ps1` from Administrator PowerShell to update only the Atlas. It verifies the published release archive, stages the new artwork before replacing the page, and leaves existing relay rooms open.
 
 On the existing Derptide Windows server, keep `Install-DerptideRelay.ps1` and `Caddyfile.siege` together and run the installer from Administrator PowerShell. It verifies the relay download, registers the relay to start with Windows, and validates the existing and new Caddy routes before reloading. Its defaults match the Gromnie server's Caddy directory and admin address.

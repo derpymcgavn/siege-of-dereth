@@ -3,6 +3,7 @@ extends RefCounted
 const Chronicle := preload("res://chronicle_cards.gd")
 const Forge := preload("res://forge_cards.gd")
 const Drudge := preload("res://drudge_cards.gd")
+const Grave := preload("res://graveyard_cards.gd")
 const DECK_SIZE := 60
 const HAND_SIZE := 5
 const COLORS := ["green", "blue", "red", "violet"]
@@ -104,6 +105,9 @@ const KEYWORD_HINTS := {
 	"Assembly": "Pay 1 less generic mana for each artifact you control, including unfitted gear, relics, artifact summons and artifact locations. Required colors still apply.",
 	"Prismwork": "Spend 1 mana from each available color before paying any remainder. The effect counts the colors actually spent.",
 	"Reclaim": "Return your most recent eligible artifact from the graveyard to your hand. Imprinting Mote cannot be reclaimed.",
+	"Raise": "Move the latest eligible Undead from your graveyard directly into play. It skips its summon ability.",
+	"Seal": "Remove the specified cards from the graveyard for the rest of the duel.",
+	"Wager": "Reveal the top card of your deck. The wager’s card text determines what happens to it.",
 	"Twin Blow": "Deals combat damage in both the early and regular combat steps if it survives to the second step.",
 	"Watchful": "Attacks without tapping. It can still channel mana or use another tap ability and can attack once per turn.",
 	"Confluence": "If the bonus color is in your mana pool, one mana of that color automatically pays part of this card's cost and activates its bonus.",
@@ -126,6 +130,8 @@ const KEYWORD_HINTS := {
 	"Reed Crew": "This summon gains +1 attack for each other Reed Mask role you control. Count each role once.",
 }
 const PRACTICE_PRESETS := {
+	Grave.GRAVE_DECK: "Try Mhoire After Dark",
+	Grave.JESTER_DECK: "Try Jester’s Madness",
 	Drudge.DECK: "Try Drudge Horde",
 	Forge.SANCTUM_DECK: "Try Sanctum deck",
 	Forge.PRISM_DECK: "Try Prismwork deck",
@@ -529,12 +535,13 @@ const BASE_CARDS := {
 }
 
 static var CARDS: Dictionary = BASE_CARDS.merged(Chronicle.CARDS).merged(MECHANIC_CARDS).merged(WINTER_CARDS) \
-	.merged(LOST_LIGHT_CARDS).merged(MOSSWART_CARDS).merged(Forge.CARDS).merged(Drudge.CARDS)
-static var LEGENDS: Dictionary = BASE_LEGENDS.merged(Chronicle.LEGENDS).merged(Drudge.LEGENDS)
-static var SPECIAL_TEXT: Dictionary = BASE_SPECIAL_TEXT.merged(Chronicle.SPECIAL_TEXT).merged(Forge.SPECIAL_TEXT).merged(Drudge.SPECIAL_TEXT)
+	.merged(LOST_LIGHT_CARDS).merged(MOSSWART_CARDS).merged(Forge.CARDS).merged(Drudge.CARDS).merged(Grave.CARDS)
+static var LEGENDS: Dictionary = BASE_LEGENDS.merged(Chronicle.LEGENDS).merged(Drudge.LEGENDS).merged(Grave.LEGENDS)
+static var SPECIAL_TEXT: Dictionary = BASE_SPECIAL_TEXT.merged(Chronicle.SPECIAL_TEXT).merged(Forge.SPECIAL_TEXT).merged(Drudge.SPECIAL_TEXT).merged(Grave.SPECIAL_TEXT)
 static var ENCHANTMENTS: Dictionary = BASE_ENCHANTMENTS.merged(Forge.ENCHANTMENTS).merged(Drudge.ENCHANTMENTS)
 
 static func story_for(key: String) -> String:
+	if key in Grave.CARDS: return Grave.story_for(key)
 	if key in Drudge.CARDS: return Drudge.STORY
 	if key in Forge.CARDS: return Forge.SET_NAME
 	if key == BRAGARA or key in REED_MASKS: return REED_MASKS_DECK
@@ -561,12 +568,15 @@ static func story_names() -> Array:
 	names[REED_MASKS_DECK] = true
 	names[Forge.SET_NAME] = true
 	names[Drudge.STORY] = true
+	names[Grave.GRAVE_SET] = true
+	names[Grave.JESTER_DECK] = true
 	return names.keys()
 
 static func card_name(key: String) -> String:
 	return CARDS[key][0]
 
 static func creature_type(key: String) -> String:
+	if Grave.FAMILY.has(key): return Grave.FAMILY[key]
 	if Drudge.FAMILY.has(key): return Drudge.FAMILY[key]
 	if Forge.FAMILY.has(key): return Forge.FAMILY[key]
 	if Chronicle.FAMILIES.has(key): return Chronicle.FAMILIES[key]
@@ -584,10 +594,11 @@ static func land_colors(key: String) -> Array:
 	return DUAL_LANDS.get(key, [CARDS[key][1]])
 
 static func is_equipment(key: String) -> bool:
-	return CARDS[key][2] == "artifact" and key not in [CONDUIT, FEED_SACK, "ice_box", "snowflake"] and key not in Forge.RELICS
+	return CARDS[key][2] == "artifact" and key not in [CONDUIT, FEED_SACK, "ice_box", "snowflake"] \
+		and key not in Forge.RELICS and key not in Grave.RELICS
 
 static func visual_key(key: String) -> String:
-	return Forge.VISUALS.get(key, Drudge.VISUALS.get(key, key))
+	return Grave.VISUALS.get(key, Forge.VISUALS.get(key, Drudge.VISUALS.get(key, key)))
 
 static func kind_name(key: String) -> String:
 	if key == CHICKEN: return "Token Summon"
@@ -711,6 +722,17 @@ static func starter(seat: String) -> Dictionary:
 	return {"name": "%s starter" % seat, "home": source.home, "cards": source.opening + source.first + _expand_counts(source.rest)}
 
 const RECIPES := {
+	Grave.GRAVE_DECK: ["dereth_graveyard", {
+		"dereth_graveyard": 8, "dark_isle": 4, "tou_tou": 4, "blackmire_swamp": 4, "cragstone": 4,
+		"pyre_skeleton": 4, "corrupted_dread": 4, "wight_captain": 4, "wight_blade_sorcerer": 4,
+		"corrupted_pyre_oak": 2, "deathtail": 2, "grave_rat": 4,
+		Grave.BONES: 4, Grave.SEAL: 2, Grave.EVENSONG: 3, Grave.KEY: 3,
+	}],
+	Grave.JESTER_DECK: ["dereth_graveyard", {
+		"dereth_graveyard": 6, "dark_isle": 4, "tou_tou": 4, "mayoi": 4, "cragstone": 4, "eastham": 2,
+		Grave.JESTER: 3, "pyre_skeleton": 3, "wight_captain": 3, "deathtail": 2, "spectral_archer": 3, "rytherans_apprentice": 2,
+		Grave.EYES: 4, Grave.HANDS: 4, Grave.TOKEN: 3, Grave.BATON: 2, Grave.MARBLES: 4, Grave.WILD: 3,
+	}],
 	Drudge.DECK: [Drudge.FORT, {
 		Drudge.FORT: 4, "cragstone": 4, "holtburg": 4, "mayoi": 4, "glenden": 4, "linvak_menhir": 4,
 		"drudge_skulker": 4, "drudge_stalker": 4, "drudge_laborer": 4, Drudge.AVIATOR: 4, Drudge.BALLOON: 4,
@@ -978,6 +1000,8 @@ const RECIPES := {
 }
 
 const PRESET_FEATURED := {
+	Grave.GRAVE_DECK: ["wight_captain", "Use the daytime summons to hold the field, then raise your Wights and tighten your attacks at Evensong."],
+	Grave.JESTER_DECK: [Grave.JESTER, "Wager with the Decks of Eyes and Hands, spread burials, and replay a lost wager with the Wild Card."],
 	Drudge.DECK: [Drudge.AVIATOR, "Raid with fast Drudges, launch Balloons over ground blockers, and strengthen the horde with Bonecrunch."],
 	Forge.SANCTUM_DECK: ["forge_golem_frame", "Put cheap artifacts into play, then assemble Golems for less mana. The New Singularity Array makes your whole board count."],
 	Forge.PRISM_DECK: ["forge_knight_courier", "Tap different colors for Prismwork, use the Gear Knight relay to discount Recover the Aetherium, and exploit the Array with artifact removal."],

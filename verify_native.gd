@@ -674,7 +674,7 @@ func graphics_restart() -> void:
 	if not failed: print("PASS saved display and graphics options restore after restart, and Cancel leaves them intact")
 
 func _test_rules() -> void:
-	check(Catalog.CARDS.size() == 626 and Catalog.preset_names().size() == 45, "626-card catalog and 45 presets")
+	check(Catalog.CARDS.size() == 643 and Catalog.preset_names().size() == 47, "643-card catalog and 47 presets")
 	for key: String in Catalog.CARDS:
 		var visual := Catalog.visual_key(key)
 		check(ResourceLoader.exists("res://assets/card-%s.png" % visual), "DAT art for " + key)
@@ -768,7 +768,9 @@ func _test_rules() -> void:
 	_test_sleepless_forges()
 	_test_array_and_dual_lands()
 	_test_drudge_horde()
-	if not failed: print("PASS 626 DAT card artworks, 45 decks, and artifact, dual-land, and Drudge combat rules")
+	_test_graveyard_phases()
+	_test_jester_wagers()
+	if not failed: print("PASS 643 DAT card artworks, 47 decks, and Graveyard and Jester combat rules")
 
 func _test_sleepless_forges() -> void:
 	var game := Rules.new()
@@ -919,6 +921,64 @@ func _test_drudge_horde() -> void:
 	check(game.apply(0, "play", 0, "own", 2) == "" and game.apply(0, "play", 0, "none", -1) == ""
 		and Rules.unit_attack(own.field[0]) == 3 and own.field[1].max_health == 4,
 		"Bonecrunch and the rally strengthen the air crew")
+
+func _test_graveyard_phases() -> void:
+	var grave := Catalog.Grave
+	var deck := Catalog.recipe(grave.GRAVE_DECK)
+	var game := Rules.new()
+	game.start([deck, deck], false)
+	var own := game.sides[0]
+	var foe := game.sides[1]
+	own.hand = ["pyre_skeleton", "wight_captain", grave.EVENSONG, grave.BONES, grave.SEAL]
+	own.deck = ["lin", "corrupted_dread", "pyre_skeleton", "glenden"]
+	own.mana.violet = 16
+	own.mana.blue = 2
+	check(Catalog.valid_deck(deck) and not game.snapshot(0).night and game.snapshot(0).phase_rounds == 2, "a legal Graveyard deck starts at day")
+	check(game.apply(0, "play", 0, "own", 0) == "" and own.field[0].get("ward") == 1, "Pyre Skeleton gains daytime Ward")
+	check(game.apply(0, "play", 0, "own", 1) == "" and Rules.unit_attack(own.field[1]) == 2, "daytime Wight attack")
+	check(game.apply(0, "play", 0, "none", -1) == "" and game.snapshot(1).night and game.last_event.phase_shift == "Evensong"
+		and Rules.unit_attack(own.field[1]) == 4 and own.fallen == ["lin", "corrupted_dread"], "Evensong is immediate and shared")
+	check(game.apply(0, "play", 0, "none", -1) == "" and own.field[2].key == "pyre_skeleton" and not own.field[2].has("ward"),
+		"nighttime burial raises the latest eligible card without entry abilities")
+	foe.fallen = ["wight_captain", "lin", grave.JESTER, "corrupted_dread"]
+	check(game.apply(0, "play", 0, "none", -1) == "" and not game.night and Rules.unit_attack(own.field[1]) == 2,
+		"Dawnsong immediately ends nighttime attack bonuses")
+	check(foe.fallen == ["wight_captain", "lin"] and game.snapshot(0).sides[1].sealed == ["corrupted_dread", grave.JESTER],
+		"sealed Undead leave the graveyard and remain public")
+	game.start([deck, deck], false)
+	for seat in [0, 1, 0]:
+		game.apply(seat, "end", -1, "none", -1)
+	check(not game.night and game.phase_rounds == 1, "both players share a daylight round")
+	game.apply(1, "end", -1, "none", -1)
+	check(game.night and game.round_number == 3 and game.last_event.phase_shift == "Evensong", "the third round begins at night")
+	for seat in [0, 1, 0, 1]:
+		game.apply(seat, "end", -1, "none", -1)
+	check(not game.night and game.round_number == 5, "natural Dawnsong returns after two rounds of night")
+
+func _test_jester_wagers() -> void:
+	var grave := Catalog.Grave
+	var deck := Catalog.recipe(grave.JESTER_DECK)
+	check(Catalog.valid_deck(deck), "Jester’s Madness is a legal 60-card deck")
+	var game := Rules.new()
+	game.start([deck, deck], false)
+	var own := game.sides[0]
+	var foe := game.sides[1]
+	own.hand = [grave.EYES, grave.HANDS, grave.JESTER, grave.WILD]
+	own.deck = ["force", "pyre_skeleton", "wight_captain", "lin"]
+	foe.deck = ["lin", "mayoi", "dark_isle"]
+	foe.field[1] = _test_unit("guard", 2, 4)
+	own.mana.blue = 12
+	own.mana.violet = 5
+	check(game.apply(0, "play", 0, "none", -1) == "" and own.hand.back() == "force" and foe.fallen == ["lin", "mayoi"],
+		"Deck of Eyes prizes spells and buries two opposing cards")
+	check(game.apply(0, "play", 0, "none", -1) == "" and own.field[0].key == "pyre_skeleton" and not own.field[0].has("ward"),
+		"Deck of Hands puts its eligible wager into play without triggering a summon ability")
+	check(game.apply(0, "play", 0, "own", 1) == "" and own.hand.back() == "wight_captain" and foe.field[1].get("skip_ready"),
+		"the Jester prizes a summon and binds the opposing lane")
+	own.deck = ["corrupted_dread"]
+	own.fallen = [grave.EYES, grave.HANDS]
+	check(game.apply(0, "play", 0, "none", -1) == "" and own.field[2].key == "corrupted_dread"
+		and own.fallen == [grave.EYES, grave.HANDS], "the Wild Card repeats the latest buried wager")
 
 func _test_mosswart_rules() -> void:
 	var mire := Catalog.recipe(Catalog.ICE_TACHI_DECK)

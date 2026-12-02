@@ -8,6 +8,20 @@ internal static class Portal
     private const string Cookie = "__Host-Siege";
     private const string LocalCookie = "SiegeLocal";
     private sealed record Credentials(string? Username, string? Password, string? Client);
+    private static readonly Dictionary<string, string> WebGameFiles = new(StringComparer.Ordinal)
+    {
+        ["index.html"] = "text/html; charset=utf-8",
+        ["index.js"] = "text/javascript; charset=utf-8",
+        ["index.audio.worklet.js"] = "text/javascript; charset=utf-8",
+        ["index.audio.position.worklet.js"] = "text/javascript; charset=utf-8",
+        ["index.wasm"] = "application/wasm",
+        ["index.pck"] = "application/octet-stream",
+        ["native-art.pck"] = "application/octet-stream",
+        ["native-art.js"] = "text/javascript; charset=utf-8",
+        ["index.png"] = "image/png",
+        ["index.icon.png"] = "image/png",
+        ["index.apple-touch-icon.png"] = "image/png",
+    };
 
     internal static void Configure(WebApplicationBuilder builder)
     {
@@ -48,6 +62,17 @@ internal static class Portal
         app.MapGet("/site.js", () => Page("site.js", "text/javascript; charset=utf-8"));
         app.MapGet("/card-back.png", () => Page("card-back.png", "image/png"));
         app.MapGet("/atlas", () => Page("atlas.html", "text/html; charset=utf-8"));
+        app.MapGet("/play", (HttpContext context) =>
+        {
+            if (!File.Exists(Path.Combine(web, "play", "index.html"))) return Results.NotFound();
+            if (!(context.Request.Path.Value ?? "").EndsWith('/')) return Results.Redirect("/play/");
+            return WebGameFile(web, "index.html", context);
+        });
+        app.MapGet("/play/{file}", (string file, HttpContext context) => WebGameFile(web, file, context));
+        app.MapGet("/api/play", () => Results.Ok(new
+        {
+            ready = File.Exists(Path.Combine(web, "play", "index.html")) && File.Exists(Path.Combine(web, "play", "index.pck"))
+        }));
         app.MapGet("/api/atlas/art/{version}/{size}/{key}.webp",
             (string version, string size, string key, HttpContext context) =>
             {
@@ -95,14 +120,41 @@ internal static class Portal
         });
     }
 
+    private static IResult WebGameFile(string web, string file, HttpContext context)
+    {
+        if (!WebGameFiles.TryGetValue(file, out var mime)) return Results.NotFound();
+        var path = Path.Combine(web, "play", file);
+        if (!File.Exists(path)) return Results.NotFound();
+        context.Response.Headers.CacheControl = "no-cache";
+        if (file is "index.pck" or "index.wasm")
+        {
+            context.Response.Headers.Vary = "Accept-Encoding";
+            var encodings = context.Request.GetTypedHeaders().AcceptEncoding;
+            if (File.Exists(path + ".gz") && encodings.Any(value => value.Value == "gzip" && value.Quality != 0))
+            {
+                context.Response.Headers.ContentEncoding = "gzip";
+                path += ".gz";
+            }
+        }
+        return Results.File(path, mime, lastModified: File.GetLastWriteTimeUtc(path), enableRangeProcessing: true);
+    }
+
     private static IResult Error(string message, int status) => Results.Json(new { message }, statusCode: status);
 
     private static string? Token(HttpContext context)
     {
         var bearer = context.Request.Headers.Authorization.ToString();
         return bearer.StartsWith("Bearer ", StringComparison.Ordinal) ? bearer[7..]
-            : context.Request.Cookies[context.Request.IsHttps ? Cookie : LocalCookie];
+            : SessionCookie(context);
     }
+
+    private static string? SessionCookie(HttpContext context) =>
+        context.Request.Cookies[context.Request.IsHttps ? Cookie : LocalCookie];
+
+    internal static string? DuelCookie(HttpContext context, IHostEnvironment environment) =>
+        context.Request.Headers.Origin.Count == 1 && AccountRequest(context, environment)
+            ? SessionCookie(context)
+            : null;
 
     private static CookieOptions CookieOptions(HttpContext context) => new()
     {

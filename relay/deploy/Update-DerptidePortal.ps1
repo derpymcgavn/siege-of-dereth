@@ -1,17 +1,22 @@
 [CmdletBinding()]
 param(
     [string]$HostDirectory = 'C:\Siege-Relay',
-    [string]$CaddyDirectory = 'C:\GGPrix-HTTPS-win-x64'
+    [string]$CaddyDirectory = 'C:\GGPrix-HTTPS-win-x64',
+    [ValidatePattern('^v\d+\.\d+\.\d+(?:-[a-z0-9.]+)?$')]
+    [string]$ReleaseTag = 'v0.4.0',
+    [switch]$Browser
 )
 
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 $repo = 'derpymcgavn/siege-of-dereth'
-$tag = 'v0.4.0'
+$tag = $ReleaseTag
 $taskName = 'Siege of Dereth Relay'
 $caddy = Join-Path $CaddyDirectory 'caddy.exe'
 $config = Join-Path $CaddyDirectory 'Caddyfile'
 $oldPaths = '@relay path /health /duel'
-$newPaths = '@relay path / /health /duel /atlas /site.css /site.js /card-back.png /api/*'
+$portalPaths = '@relay path / /health /duel /atlas /site.css /site.js /card-back.png /api/*'
+$newPaths = if ($Browser) { "$portalPaths /play /play/*" } else { $portalPaths }
 $id = [Guid]::NewGuid().ToString('N')
 $candidate = Join-Path $CaddyDirectory "Caddyfile.portal.pending-$id"
 $backup = Join-Path $CaddyDirectory "Caddyfile.before-portal-$id"
@@ -33,9 +38,11 @@ $originalHash = (Get-FileHash -LiteralPath $config -Algorithm SHA256).Hash
 $site = [regex]::Matches($current, '(?ms)^siege\.derptide\.net\s*\{.*?^\}')
 if ($site.Count -ne 1) { throw 'Expected one existing Siege Caddy site block.' }
 $updatedConfig = $current
-if ($site[0].Value.Contains($oldPaths)) {
-    $updatedConfig = $current.Remove($site[0].Index, $site[0].Length).Insert($site[0].Index, $site[0].Value.Replace($oldPaths, $newPaths))
-} elseif (-not $site[0].Value.Contains($newPaths)) { throw 'Review the custom Siege Caddy routes before upgrading.' }
+if (-not $site[0].Value.Contains($newPaths)) {
+    $priorPaths = if ($site[0].Value.Contains($portalPaths)) { $portalPaths } else { $oldPaths }
+    if (-not $site[0].Value.Contains($priorPaths)) { throw 'Review the custom Siege Caddy routes before upgrading.' }
+    $updatedConfig = $current.Remove($site[0].Index, $site[0].Length).Insert($site[0].Index, $site[0].Value.Replace($priorPaths, $newPaths))
+}
 [IO.File]::WriteAllText($candidate, $updatedConfig)
 & $caddy validate --config $candidate --adapter caddyfile
 if ($LASTEXITCODE) { throw 'The candidate Caddyfile did not validate.' }
@@ -51,7 +58,9 @@ if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $asset[0].diges
 }
 Expand-Archive -LiteralPath $zip -DestinationPath $stage
 $relay = Join-Path $stage 'SiegeRelay.exe'
-foreach ($relative in 'SiegeRelay.exe','wwwroot/index.html','wwwroot/atlas.html') {
+$required = @('SiegeRelay.exe','wwwroot/index.html','wwwroot/atlas.html')
+if ($Browser) { $required += @('wwwroot/play/index.html','wwwroot/play/index.pck','wwwroot/play/index.wasm','wwwroot/play/native-art.js','wwwroot/play/native-art.pck') }
+foreach ($relative in $required) {
     if (-not (Test-Path -LiteralPath (Join-Path $stage $relative) -PathType Leaf)) { throw "Missing deployment file $relative" }
 }
 New-Item -ItemType Directory -Path $data -Force | Out-Null
@@ -80,11 +89,23 @@ try {
         Start-Sleep -Milliseconds 350
     }
     if (-not $started) { throw 'The updated relay did not serve the scoreboard on loopback.' }
+    if ($Browser -and -not (Invoke-RestMethod 'http://127.0.0.1:8050/api/play' -TimeoutSec 5).ready) {
+        throw 'The updated relay did not find the browser game.'
+    }
     if ($updatedConfig -cne $current) {
         [IO.File]::Replace($candidate, $config, $backup)
         $changedConfig = $true
         & $caddy reload --config $config --adapter caddyfile --address 127.0.0.1:2019
         if ($LASTEXITCODE) { throw 'Caddy could not load the updated routes.' }
+    }
+    if ($Browser) {
+        $public = 'https://siege.derptide.net'
+        $ready = Invoke-RestMethod "$public/api/play" -UseBasicParsing -TimeoutSec 15
+        $page = Invoke-WebRequest "$public/play/" -UseBasicParsing -TimeoutSec 15
+        $identity = Invoke-RestMethod "$public/api/me" -UseBasicParsing -TimeoutSec 15
+        if (-not $ready.ready -or $page.StatusCode -ne 200 -or -not $identity.PSObject.Properties['username']) {
+            throw 'The public browser game or account endpoint did not respond.'
+        }
     }
 } catch {
     if ($changedConfig) {
@@ -99,3 +120,4 @@ try {
     throw
 }
 Write-Host 'Siege portal installed. Verify https://siege.derptide.net/'
+if ($Browser) { Write-Host 'Browser play is live at https://siege.derptide.net/play/' }

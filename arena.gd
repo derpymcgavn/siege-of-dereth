@@ -48,6 +48,9 @@ var selection_layer: Control
 var target_buttons := {}
 var cinematic: Tween
 var stage_environment: Environment
+var grave_night := false
+var grave_light := 0.0
+var grave_light_tween: Tween
 var high_quality := false
 var allow_live_rays := true
 var live_ray: RefCounted
@@ -183,6 +186,8 @@ func sync(snapshot: Dictionary, match_generation: int) -> void:
 	if not lit or snapshot.is_empty():
 		return
 	var first_view := match_generation != active_generation
+	if battlefield == Battlefields.GRAVEYARD:
+		_sync_graveyard_light(snapshot.get("night", false), first_view)
 	if first_view:
 		active_generation = match_generation
 		_reset_defeat()
@@ -422,6 +427,27 @@ func _configure_light() -> void:
 	rim.rotation_degrees = Vector3(-42, -53, 0)
 	stage.add_child(rim)
 
+func _sync_graveyard_light(night: bool, immediate: bool) -> void:
+	if not immediate and grave_night == night: return
+	grave_night = night
+	if grave_light_tween != null: grave_light_tween.kill()
+	var target := 1.0 if night else 0.0
+	if immediate:
+		_apply_graveyard_light(target)
+	else:
+		grave_light_tween = create_tween().set_trans(Tween.TRANS_SINE)
+		grave_light_tween.tween_method(_apply_graveyard_light, grave_light, target, 1.1)
+
+func _apply_graveyard_light(amount: float) -> void:
+	grave_light = amount
+	sun.light_color = Color("#d9ba98").lerp(Color("#adbbff"), amount)
+	sun.light_energy = lerpf(1.23, .26, amount)
+	stage_environment.ambient_light_color = Color("#c1c1c9").lerp(Color("#af9ce4"), amount)
+	stage_environment.ambient_light_energy = lerpf(.72, .51, amount)
+	stage_environment.fog_light_color = Color("#9395a5").lerp(Color("#382c66"), amount)
+	stage_environment.fog_density = lerpf(.0026, .009, amount)
+	stage_environment.sky.sky_material.set_shader_parameter("graveyard_night", amount)
+
 func _add_snowfall() -> void:
 	var snow := CPUParticles3D.new()
 	snow.name = "FrostHavenSnowfall"
@@ -525,6 +551,9 @@ func _camera_positions() -> Array[Vector3]:
 	if battlefield == Battlefields.DRUDGE_FORT:
 		if wide_camera: return [origin + Vector3(-13, 10, -21), origin + Vector3(3, 2.6, 4)]
 		return [origin + Vector3(-5, 5.0, -15), origin + Vector3(1.0, 2.1, 2.8)]
+	if battlefield == Battlefields.GRAVEYARD:
+		if wide_camera: return [origin + Vector3(-12, 9, 23), origin + Vector3(4, 2.2, -4)]
+		return [origin + Vector3(-7, 4.4, 13), origin + Vector3(1.2, 1.3, -2.2)]
 	if battlefield != Battlefields.DEFAULT:
 		var direction := -1.0 if battlefield == "tufa_menhir" else 1.0
 		var eye := origin + (Vector3(17, 12, 19 * direction) if wide_camera else Vector3(6.7, 3.9, 9.8 * direction))
@@ -589,7 +618,9 @@ func _add_drudge_spectators() -> void:
 
 func _actor(key: String, seat: int, position: Vector3, height: float) -> Node3D:
 	if not actors.has(key):
-		actors[key] = load(ART + key + ".res") as PackedScene
+		var path := ART + key + ".res"
+		if OS.has_feature("web") and not ResourceLoader.exists(path): path = ART + "guard.res"
+		actors[key] = load(path) as PackedScene
 	var actor := Node3D.new()
 	var rig: Node3D = actors[key].instantiate()
 	DATMaterials.matte(rig, .86, .16, material_cache)
@@ -675,6 +706,12 @@ func _animate(cue: Dictionary, previous: Dictionary, snapshot: Dictionary) -> vo
 	var target_lane := -1 if zone in ["face", "foe_enchantment", "foe_land"] else lane
 	if zone == "foe_equipment": target_lane = int(cue.get("equipment_lane", -1))
 	var end := _location(seat if zone == "own" or zone == "none" else 1 - seat, target_lane) + Vector3.UP * .89
+	if cue.has("wager"):
+		_float_text(hero, "Wager · " + Catalog.card_name(cue.wager), ELEMENT_INK.violet)
+	if cue.has("wager_lane"):
+		_aid_lanes(seat, [cue.wager_lane], ELEMENT_INK.blue, "Wager")
+	if cue.has("raised_lane") and cue.kind != "unit":
+		_aid_lanes(seat, [cue.raised_lane], ELEMENT_INK.violet, "Raised")
 	match cue.kind:
 		"unit":
 			scene_label.text = "%s enters the %s lane" % [title, Catalog.LANES[lane].to_lower()]
@@ -1189,7 +1226,9 @@ func _roll_snowball(target_seat: int, damage: Dictionary, color: Color) -> void:
 	roll.tween_callback(snowball.queue_free)
 
 func _spell_item_model(key: String, width: float) -> Node3D:
-	var scene := load(ART + "card-item-" + key + ".res") as PackedScene
+	var path := ART + "card-item-" + key + ".res"
+	if not ResourceLoader.exists(path): return null
+	var scene := load(path) as PackedScene
 	var item := scene.instantiate() as Node3D
 	var bounds := AABB()
 	for mesh: MeshInstance3D in item.get_children():

@@ -24,6 +24,7 @@ const TABLE_INK := Color("#20221f")
 const SUMMON_SLOT := Vector2(164, 158)
 const SUMMON_HEIGHT := 138.0
 const HAND_CARD_WIDTH := 114
+const BROWSER_ART_PATH := "/tmp/siege-native-art.pck"
 
 var session: Node
 var store := DeckStore.new()
@@ -63,6 +64,10 @@ var builder_navigation: Button
 var story_navigation: Button
 var inspector: Control
 var graphics := Graphics.new()
+var browser_art_button: Button
+var browser_art_ready := false
+var browser_art_status := ""
+var browser_art_callback: JavaScriptObject
 
 func _ready() -> void:
 	get_window().min_size = Graphics.MIN_WINDOW
@@ -131,21 +136,24 @@ func _ready() -> void:
 	session.updated.connect(_session_updated)
 	online_lobby = OnlineLobby.new()
 	add_child(online_lobby)
-	var updater := BootUpdate.new()
-	add_child(updater)
-	updater.check.call_deferred()
-	online_lobby.account_changed.connect(func(_username: String, token: String) -> void:
+	if not OS.has_feature("web"):
+		var updater := BootUpdate.new()
+		add_child(updater)
+		updater.check.call_deferred()
+	online_lobby.account_changed.connect(func(username: String, token: String) -> void:
 		session.account_token = token
+		session.browser_account = OS.has_feature("web") and not username.is_empty()
 		_render_screen()
 	)
 	online_lobby.room_chosen.connect(func(code: String) -> void:
 		if session.mode != "idle" or not store.can_play(store.current()): return
-		relay_address = Session.OFFICIAL_RELAY
+		relay_address = Session.default_relay()
 		invite_text = code
 		reward_message = ""
 		session.join_online(store.current(), relay_address, code)
 	)
 	_render_screen()
+	online_lobby.restore_web_account.call_deferred()
 
 func _open_graphics() -> void:
 	var dialog := GraphicsMenu.new()
@@ -223,6 +231,7 @@ func _solo(trial := "") -> void:
 		Catalog.FROST_DECK: Battlefields.FROST_HAVEN, Catalog.LOST_LIGHT_DECK: Battlefields.LOST_LIGHT,
 		Catalog.ICE_TACHI_DECK: Battlefields.GREEN_MIRE, Catalog.REED_MASKS_DECK: Battlefields.GREEN_MIRE,
 		Catalog.Drudge.DECK: Battlefields.DRUDGE_FORT,
+		Catalog.Grave.GRAVE_DECK: Battlefields.GRAVEYARD, Catalog.Grave.JESTER_DECK: Battlefields.GRAVEYARD,
 	}
 	var practice_field: String = preset_fields.get(trial, battlefield)
 	session.solo(deck, Catalog.recipe(solo_preset), practice_field)
@@ -338,7 +347,7 @@ func _lobby() -> void:
 	var connection_mode := OptionButton.new()
 	connection_mode.name = "MultiplayerMode"
 	connection_mode.add_item("Online")
-	connection_mode.add_item("LAN")
+	if not OS.has_feature("web"): connection_mode.add_item("LAN")
 	connection_mode.select(0 if online_mode else 1)
 	connection_mode.disabled = session.mode != "idle"
 	connection_mode.item_selected.connect(func(index: int) -> void:
@@ -364,6 +373,35 @@ func _lobby() -> void:
 	map.size_flags_vertical = SIZE_EXPAND_FILL
 	map.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	field_notes.add_child(map)
+	if OS.has_feature("web") and not browser_art_ready:
+		browser_art_button = UI.button("Load more 3D models", _load_browser_art)
+		browser_art_button.tooltip_text = "Download live models for the rest of the collection. All cards and battlefields are already playable."
+		field_notes.add_child(browser_art_button)
+		_update_browser_art_button()
+
+func _update_browser_art_button() -> void:
+	if not is_instance_valid(browser_art_button): return
+	browser_art_button.disabled = browser_art_status == "Downloading 3D models…" or browser_art_ready
+	browser_art_button.text = browser_art_status if not browser_art_status.is_empty() else "Load more 3D models"
+
+func _load_browser_art() -> void:
+	if not OS.has_feature("web") or browser_art_ready: return
+	var browser := JavaScriptBridge.get_interface("window")
+	if browser == null or browser.siegeLoadModels == null: return
+	browser_art_status = "Downloading 3D models…"
+	_update_browser_art_button()
+	browser_art_callback = JavaScriptBridge.create_callback(_browser_art_downloaded)
+	browser.siegeLoadModels(BROWSER_ART_PATH, browser_art_callback)
+
+func _browser_art_downloaded(result: Array) -> void:
+	browser_art_ready = result == [true] and ProjectSettings.load_resource_pack(BROWSER_ART_PATH, false)
+	browser_art_status = "3D models loaded" if browser_art_ready else "Retry 3D model download"
+	if browser_art_ready:
+		print("Native 3D model pack loaded.")
+		if session.mode == "idle" and is_instance_valid(arena):
+			arena.queue_free()
+			arena = null
+	_update_browser_art_button()
 
 func _online_controls(options: VBoxContainer, deck_valid: bool) -> void:
 	var busy: bool = session.mode != "idle"
@@ -522,7 +560,10 @@ func _battle_controls(parent: Node, snapshot: Dictionary, own_seat: int, actiona
 	if snapshot.winner >= 0:
 		turn_label = "Victory" if snapshot.winner == own_seat else "Defeat"
 	var turn_ink := UI.GOLD if snapshot.winner >= 0 else (UI.MINT if actionable else UI.PAPER)
-	var turn_badge := UI.badge("Round %d · %s" % [snapshot.round, turn_label], turn_ink, TABLE_INK)
+	var phase := "Night" if snapshot.get("night", false) else "Day"
+	var turn_badge := UI.badge("Round %d · %s · %s" % [snapshot.round, phase, turn_label], turn_ink, TABLE_INK)
+	turn_badge.tooltip_text = "%s in %d round(s). Both players share the same phase." % [
+		"Dawnsong" if phase == "Night" else "Evensong", snapshot.get("phase_rounds", Rules.PHASE_ROUNDS)]
 	turn_badge.size_flags_horizontal = SIZE_EXPAND_FILL
 	status.add_child(turn_badge)
 	if Rules.array_active(snapshot.sides[0], snapshot.sides[1]):
@@ -532,6 +573,9 @@ func _battle_controls(parent: Node, snapshot: Dictionary, own_seat: int, actiona
 	var log_button := UI.button("Log", _open_battle_log)
 	log_button.tooltip_text = "Open the battle log"
 	status.add_child(log_button)
+	var grave_button := UI.button("Graves", _open_graveyards)
+	grave_button.tooltip_text = "View both graveyards and the cards sealed for this duel"
+	status.add_child(grave_button)
 	var title := UI.row(parent, 5)
 	var camera_control := UI.button("Camera · Wide" if arena.wide_camera else "Camera · Close", Callable())
 	camera_control.name = "CameraMode"
@@ -684,6 +728,35 @@ func _open_battle_log() -> void:
 func _update_battle_log() -> void:
 	if is_instance_valid(log_text):
 		log_text.text = "\n\n".join(session.view.log)
+
+func _open_graveyards() -> void:
+	var dialog := AcceptDialog.new()
+	dialog.title = "Graveyards"
+	dialog.min_size = Vector2i(500, 320)
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(500, 310)
+	dialog.add_child(scroll)
+	var columns := UI.row(scroll, 12)
+	columns.size_flags_horizontal = SIZE_EXPAND_FILL
+	for side: Dictionary in session.view.sides:
+		var column := VBoxContainer.new()
+		column.size_flags_horizontal = SIZE_EXPAND_FILL
+		columns.add_child(column)
+		column.add_child(UI.label(side.name, 17, UI.GOLD, true))
+		for zone: String in ["graveyard", "sealed"]:
+			var cards: Array = side.get(zone, []).duplicate()
+			cards.reverse()
+			column.add_child(UI.label(("Buried" if zone == "graveyard" else "Sealed") + " · %d" % cards.size(), 13, UI.MUTED))
+			for key: String in cards:
+				column.add_child(UI.button(Catalog.card_name(key), func() -> void:
+					dialog.hide()
+					dialog.queue_free()
+					inspector.inspect(key)
+				))
+	add_child(dialog)
+	dialog.popup_centered()
 
 func _refresh_ray_button() -> void:
 	if not is_instance_valid(ray_button): return

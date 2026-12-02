@@ -162,7 +162,7 @@ func show_land_view(view: String) -> void:
 func _summary(data: Array) -> String:
 	if data[2] == "enchantment" and (key in Catalog.Forge.ENCHANTMENTS or key in Catalog.Drudge.ENCHANTMENTS):
 		return Catalog.rules_text(key).get_slice("\n", 0)
-	if data[2] == "unit" and (key in Catalog.Forge.SPECIAL_TEXT or key in Catalog.Drudge.SPECIAL_TEXT):
+	if data[2] == "unit" and (key in Catalog.Forge.SPECIAL_TEXT or key in Catalog.Drudge.SPECIAL_TEXT or key in Catalog.Grave.SPECIAL_TEXT):
 		var feats := " · ".join(Catalog.card_feats(key))
 		return (feats + "\n" + Catalog.SPECIAL_TEXT[key]).strip_edges()
 	if key in Catalog.REED_MASKS:

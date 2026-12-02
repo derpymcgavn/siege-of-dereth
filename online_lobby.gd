@@ -92,7 +92,7 @@ func sign_in() -> void:
 	var submit := Button.new()
 	submit.text = "Sign in"
 	actions.add_child(submit)
-	actions.add_child(UI.button("Create account", func() -> void: OS.shell_open(Session.PORTAL + "/#account-title")))
+	actions.add_child(UI.button("Create account", func() -> void: OS.shell_open(Session.portal_url() + "/#account-title")))
 	submit.pressed.connect(_login.bind(name, password, status, submit))
 	password.text_submitted.connect(func(_text: String) -> void:
 		if not submit.disabled: submit.pressed.emit()
@@ -102,13 +102,13 @@ func sign_in() -> void:
 func _login(name: LineEdit, password: LineEdit, status: Label, submit: Button) -> void:
 	submit.disabled = true
 	status.text = "Signing in…"
-	var payload := {"username": name.text.strip_edges(), "password": password.text, "client": "game"}
+	var web := OS.has_feature("web")
+	var payload := {"username": name.text.strip_edges(), "password": password.text}
+	if not web: payload["client"] = "game"
 	password.clear()
 	var reply := await _request("/api/login", payload)
-	if reply.code == 200 and reply.data is Dictionary and reply.data.get("token") is String and reply.data.token.length() == 64:
-		token = reply.data.token
-		username = str(reply.data.get("username", ""))
-		account_changed.emit(username, token)
+	if reply.code == 200 and reply.data is Dictionary and reply.data.get("username") is String and (web or str(reply.data.get("token", "")).length() == 64):
+		_set_account(reply.data.username, "" if web else reply.data.token)
 		if is_instance_valid(submit): submit.get_parent().get_parent().get_parent().queue_free()
 	elif is_instance_valid(submit):
 		status.text = str(reply.data.get("message", "Couldn't sign in.")) if reply.data is Dictionary else "Couldn't reach the account server."
@@ -116,20 +116,33 @@ func _login(name: LineEdit, password: LineEdit, status: Label, submit: Button) -
 
 func sign_out() -> void:
 	var old_token := token
-	username = ""
-	token = ""
-	account_changed.emit("", "")
-	await _request("/api/logout", {}, old_token)
+	if OS.has_feature("web"):
+		var reply := await _request("/api/logout")
+		if reply.code == 204: _set_account("", "")
+	else:
+		_set_account("", "")
+		await _request("/api/logout", {}, old_token)
+
+func restore_web_account() -> void:
+	if not OS.has_feature("web"): return
+	var reply := await _request("/api/me")
+	if reply.code == 200 and reply.data is Dictionary and reply.data.get("username") is String and username.is_empty():
+		_set_account(reply.data.username, "")
+
+func _set_account(name: String, new_token: String) -> void:
+	username = name
+	token = new_token
+	account_changed.emit(username, token)
 
 func _request(path: String, payload := {}, bearer := "") -> Dictionary:
 	var request := HTTPRequest.new()
 	request.timeout = 10.0
 	request.body_size_limit = 64_000
 	add_child(request)
-	var method := HTTPClient.METHOD_GET if path == "/api/rooms" else HTTPClient.METHOD_POST
+	var method := HTTPClient.METHOD_GET if path in ["/api/rooms", "/api/me"] else HTTPClient.METHOD_POST
 	var headers := PackedStringArray(["Content-Type: application/json"]) if method == HTTPClient.METHOD_POST else PackedStringArray()
 	if not bearer.is_empty(): headers.append("Authorization: Bearer " + bearer)
-	var error := request.request(Session.PORTAL + path, headers, method, "" if method == HTTPClient.METHOD_GET else JSON.stringify(payload))
+	var error := request.request(Session.portal_url() + path, headers, method, "" if method == HTTPClient.METHOD_GET else JSON.stringify(payload))
 	if error != OK:
 		request.queue_free()
 		return {"code": 0, "data": null}

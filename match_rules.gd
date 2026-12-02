@@ -4,6 +4,8 @@ const Catalog := preload("res://catalog.gd")
 const Chronicle := Catalog.Chronicle
 const Forge := Catalog.Forge
 const Drudge := Catalog.Drudge
+const Grave := Catalog.Grave
+const PHASE_ROUNDS := 2
 const MAX_HEALTH := 20
 const POISON_LIMIT := 10
 const SPELL_KINDS := ["damage", "heal", "boost", "rally", "sorcery", "enchantment"]
@@ -23,6 +25,8 @@ var sides: Array[Dictionary] = []
 var rng := RandomNumberGenerator.new()
 var turn := 0
 var round_number := 1
+var night := false
+var phase_rounds := PHASE_ROUNDS
 var revision := 0
 var winner := -1
 var reason := ""
@@ -33,6 +37,8 @@ func start(decks: Array, guided_opening: bool, story_opponent := "") -> void:
 	sides.clear()
 	log.clear()
 	round_number = 1
+	night = false
+	phase_rounds = PHASE_ROUNDS
 	revision = 0
 	winner = -1
 	reason = ""
@@ -63,7 +69,8 @@ func start(decks: Array, guided_opening: bool, story_opponent := "") -> void:
 		sides.append({
 			"name": player_name, "avatar": avatar, "health": MAX_HEALTH, "poison": 0, "prepared_dispel": false, "mana": _mana_pool(),
 			"towns": [deck.home], "tapped_towns": [false], "played_town": false, "field": [null, null, null],
-			"hand": hand, "deck": stock, "fallen": [], "martine_used": false, "enchantments": [], "equipment": [],
+			"hand": hand, "deck": stock, "fallen": [], "sealed": [], "night": false,
+			"martine_used": false, "enchantments": [], "equipment": [],
 		})
 	_begin_turn(0, false)
 
@@ -77,12 +84,13 @@ func snapshot(observer: int) -> Dictionary:
 			"towns": side.towns, "tapped_towns": side.tapped_towns, "played_town": side.played_town,
 			"field": side.field, "enchantments": side.enchantments, "equipment": side.equipment,
 			"hand_count": side.hand.size(), "deck_count": side.deck.size(),
-			"fallen_count": side.fallen.size(), "graveyard": side.fallen,
+			"fallen_count": side.fallen.size(), "graveyard": side.fallen, "sealed": side.sealed, "night": night,
 		}
 		if seat == observer:
 			limited.hand = side.hand
 		public_sides.append(limited.duplicate(true))
 	return {"sides": public_sides, "turn": turn, "round": round_number, "revision": revision,
+		"night": night, "phase_rounds": phase_rounds,
 		"winner": winner, "reason": reason, "log": log.duplicate(), "effect": last_event.duplicate()}
 
 static func card_reason(side: Dictionary, key: String, foe := {}) -> String:
@@ -151,7 +159,8 @@ static func plays_without_target(key: String) -> bool:
 	return Catalog.CARDS[key][2] in ["town", "rally", "enchantment", "artifact"] \
 		or key in ["flame_wave", "regeneration_other", "mana_renewal", "might_of_the_lugians", "devour_all_magic_other",
 			"scatter_feed", "huge_snowball", "snow_pie", "silvery_mysterious_key", "green_mire_directions",
-			"forge_node_echo", "forge_temper_line", Forge.SALVAGE, Drudge.PLANS] \
+			"forge_node_echo", "forge_temper_line", Forge.SALVAGE, Drudge.PLANS, \
+			Grave.BONES, Grave.SEAL, Grave.EVENSONG, Grave.MARBLES, Grave.WILD] \
 		or Chronicle.SORCERY_EFFECTS.get(key, [""])[0] in CHRONICLE_GLOBAL_SPELLS
 
 static func _spent_this_turn(unit: Variant) -> bool:
@@ -351,6 +360,8 @@ func apply(seat: int, action: String, index: int, zone: String, lane: int) -> St
 			var next := 1 - turn
 			if next == 0:
 				round_number += 1
+				phase_rounds -= 1
+				if phase_rounds == 0: _set_night(not night, event)
 			_begin_turn(next, true, event)
 			event.kind = "turn"
 			event.seat = next
@@ -456,6 +467,10 @@ func computer_action() -> Array:
 					weight = value
 		if card[2] == "artifact":
 			var value: int = 17 + card[4] + card[5] - card[3]
+			if key == Grave.KEY:
+				value = 52 if side.night and side.field.has(null) and _raise_index(side, 2) >= 0 else -1000
+			if key == Grave.EYES and side.deck.size() > 1: value += 12
+			if key == Grave.HANDS and side.field.has(null) and not side.deck.is_empty(): value += 18
 			if key == "focusing_stone": value += 18
 			if key == Catalog.CONDUIT: value += 16
 			if key == Forge.ARRAY: value += 12 + side.hand.count(Forge.SALVAGE) * 4
@@ -473,6 +488,11 @@ func computer_action() -> Array:
 		if key == Drudge.PLANS and not side.deck.is_empty() and weight < 23:
 			best = ["play", index, "none", -1]
 			weight = 23
+		if key in [Grave.BONES, Grave.SEAL, Grave.EVENSONG, Grave.MARBLES, Grave.WILD] and not foe.prepared_dispel:
+			var value := _grave_spell_value(side, foe, key)
+			if value > weight:
+				best = ["play", index, "none", -1]
+				weight = value
 		if key == "forge_node_echo" and weight < 21:
 			best = ["play", index, "none", -1]
 			weight = 21
@@ -555,6 +575,8 @@ func computer_action() -> Array:
 				if key in Catalog.OLTHOI_HIVE: value += 7 + hive_members * 11
 				if key == "grave_rat" and ally != null and ally.ready: value += 5
 				if key == "rytherans_apprentice" and side.field.count(null) >= 2 and _raise_index(side) >= 0: value += 21
+				if key == "wight_blade_sorcerer" and side.night and side.field.count(null) >= 2 and _raise_index(side, 3) >= 0: value += 20
+				if key == Grave.JESTER and enemy != null and not side.deck.is_empty(): value += 6
 				if key in ["copper_cog_guardian", "forge_aetherium_warden"]: value += equipped_constructs.size() * 4
 				if key == "kierien_watcher":
 					for position: int in equipped_constructs:
@@ -774,6 +796,17 @@ func _begin_turn(seat: int, draw: bool, event := {}) -> void:
 							if _is_construct_summon(ally):
 								ally.health = mini(ally.max_health, ally.health + 1)
 
+func _set_night(value: bool, event: Dictionary) -> void:
+	if night == value: return
+	night = value
+	phase_rounds = PHASE_ROUNDS
+	event.phase_shift = "Evensong" if night else "Dawnsong"
+	for side: Dictionary in sides:
+		side.night = night
+		for unit: Variant in side.field:
+			if unit != null: unit.night = night
+	_note("%s · %s falls over the battlefield." % [event.phase_shift, "Night" if night else "Daylight"])
+
 func _tick_curses(foe: Dictionary, event: Dictionary) -> void:
 	var damage: int = Catalog.CARDS.destructive_curse[4]
 	for lane in foe.field.size():
@@ -870,6 +903,13 @@ func _play(side: Dictionary, foe: Dictionary, index: int, zone: String, lane: in
 				_note("%s played %s onto the artifact row." % [side.name, card[0]])
 			side.equipment.append(item)
 			match key:
+				Grave.KEY:
+					if night: _raise_latest(side, 2, event)
+				Grave.EYES, Grave.HANDS:
+					_wager(side, foe, key, -1, event)
+				Grave.TOKEN:
+					_mill(side, 1)
+					_mill(foe, 1)
 				"forge_imprinting_mote": _reclaim_artifact(side, event)
 				"forge_aetherium_reservoir":
 					for position in side.field.size():
@@ -983,6 +1023,7 @@ func _destroy_equipment(side: Dictionary, index: int, event: Dictionary, check_b
 func _put_summon(side: Dictionary, lane: int, key: String) -> void:
 	var card: Array = Catalog.CARDS[key]
 	var unit := {"key": key, "attack": card[4], "health": card[5], "max_health": card[5], "ready": false, "summoning": true}
+	if night: unit.night = true
 	if side.get("leyfed", false) and Catalog.creature_type(key) == "K’nath": unit.leyfed = true
 	side.field[lane] = unit
 	for enchantment: String in side.enchantments:
@@ -1088,6 +1129,20 @@ func _on_summon(side: Dictionary, foe: Dictionary, lane: int, event: Dictionary)
 	if key in [Catalog.COLONEL, "farmer_pogget"]:
 		_hatch_chickens(side, 1 + int(event.get("confluence", false)), event)
 	match key:
+		Grave.JESTER:
+			_wager(side, foe, key, lane, event)
+		"pyre_skeleton":
+			if not night: _ward_lane(side, lane, 1, event)
+		"corrupted_dread":
+			if not night: _heal_player(side, 2)
+		"wight_blade_sorcerer":
+			if night: _raise_latest(side, 3, event)
+		"deathtail":
+			_mill(side, 2)
+			if night:
+				for slot in side.field.size():
+					var rat: Variant = side.field[slot]
+					if rat != null and rat.key == "grave_rat": _ward_lane(side, slot, 2, event)
 		Drudge.AVIATOR:
 			var stock: int = side.deck.find(Drudge.BALLOON)
 			if stock >= 0:
@@ -1164,13 +1219,7 @@ func _on_summon(side: Dictionary, foe: Dictionary, lane: int, event: Dictionary)
 			_bind(foe.field[position], "Aetherium Lockdown")
 			event.bound_lanes.append(position)
 	if key == "rytherans_apprentice":
-		var destination: int = side.field.find(null)
-		var candidate := _raise_index(side)
-		if destination >= 0 and candidate >= 0:
-			var raised: String = side.fallen.pop_at(candidate)
-			_put_summon(side, destination, raised)
-			event.raised_lane = destination
-			_note("%s raised %s from the graveyard." % [side.name, Catalog.card_name(raised)])
+		_raise_latest(side, -1, event)
 	var enemy: Variant = foe.field[lane]
 	if enemy != null:
 		if key == "asheron_legend":
@@ -1290,6 +1339,33 @@ func _play_sorcery(side: Dictionary, foe: Dictionary, key: String, lane: int, ev
 	var card: Array = Catalog.CARDS[key]
 	var amount := int(card[4]) if card.size() > 4 else 0
 	match key:
+		Grave.BONES:
+			event.milled = _mill(side, 2)
+			if night: _raise_latest(side, 3, event)
+		Grave.SEAL:
+			_set_night(false, event)
+			event.sealed = []
+			for _card in 2:
+				var index := _raise_index(foe, -1, true)
+				if index < 0: break
+				var sealed: String = foe.fallen.pop_at(index)
+				foe.sealed.append(sealed)
+				event.sealed.append(sealed)
+			if not event.sealed.is_empty(): _note("Dawnsong Seal closed off %s." % ", ".join(event.sealed.map(Catalog.card_name)))
+		Grave.EVENSONG:
+			_set_night(true, event)
+			event.milled = _mill(side, 2)
+		Grave.MARBLES:
+			_mill(side, 2)
+			if not side.deck.is_empty(): side.hand.append(side.deck.pop_front())
+			if night: event.milled = _mill(foe, 2)
+		Grave.WILD:
+			var wager := _buried_wager(side)
+			if wager.is_empty():
+				_mill(side, 2)
+				event.milled = _mill(foe, 2)
+			else:
+				_wager(side, foe, wager, -1, event)
 		"silvery_mysterious_key", "green_mire_directions", Drudge.PLANS:
 			var searched: String = {
 				"silvery_mysterious_key": Catalog.LOST_LIGHT_SWORD, "green_mire_directions": Catalog.MUCKER, Drudge.PLANS: Drudge.BALLOON,
@@ -1506,15 +1582,81 @@ func _mill(side: Dictionary, amount: int) -> int:
 	if removed > 0: _note("%s milled %d into their graveyard." % [side.name, removed])
 	return removed
 
-static func _raise_index(side: Dictionary) -> int:
-	for index in range(side.fallen.size() - 1, -1, -1):
-		var key: String = side.fallen[index]
-		if Catalog.CARDS[key][2] == "unit" and Catalog.creature_type(key) == "Undead" and not Catalog.LEGENDS.has(key):
-			return index
+static func _burials(side: Dictionary) -> Array:
+	return side.get("fallen", side.get("graveyard", []))
+
+static func _raise_index(side: Dictionary, maximum := -1, allow_legends := false) -> int:
+	var fallen := _burials(side)
+	for index in range(fallen.size() - 1, -1, -1):
+		var key: String = fallen[index]
+		var card: Array = Catalog.CARDS[key]
+		if card[2] != "unit" or Catalog.creature_type(key) != "Undead": continue
+		if not allow_legends and Catalog.LEGENDS.has(key): continue
+		if maximum < 0 or card[3] <= maximum: return index
 	return -1
 
+func _raise_latest(side: Dictionary, maximum: int, event: Dictionary) -> void:
+	var lane: int = side.field.find(null)
+	var candidate := _raise_index(side, maximum)
+	if lane < 0 or candidate < 0: return
+	var raised: String = side.fallen.pop_at(candidate)
+	_put_summon(side, lane, raised)
+	event.raised_lane = lane
+	_note("%s raised %s from the graveyard." % [side.name, Catalog.card_name(raised)])
+
+static func _buried_wager(side: Dictionary) -> String:
+	var fallen := _burials(side)
+	for index in range(fallen.size() - 1, -1, -1):
+		if fallen[index] in [Grave.EYES, Grave.HANDS]: return fallen[index]
+	return ""
+
+static func _grave_spell_value(side: Dictionary, foe: Dictionary, key: String) -> int:
+	match key:
+		Grave.BONES:
+			return 47 if side.night and side.field.has(null) and _raise_index(side, 3) >= 0 else (17 if side.deck.size() > 4 else -1000)
+		Grave.SEAL:
+			return 25 if _raise_index(foe, -1, true) >= 0 else -1000
+		Grave.EVENSONG:
+			return 38 if not side.night and not side.deck.is_empty() \
+				and (Grave.BONES in side.hand or Grave.KEY in side.hand or _has_summon(side, "wight_captain")) else -1000
+		Grave.MARBLES:
+			return 30 if side.deck.size() > 3 and side.night else (20 if side.deck.size() > 6 else -1000)
+		Grave.WILD:
+			return 34 if not _buried_wager(side).is_empty() and side.deck.size() > 1 else -1000
+	return -1000
+
+func _wager(side: Dictionary, foe: Dictionary, key: String, lane: int, event: Dictionary) -> void:
+	if side.deck.is_empty(): return
+	var revealed: String = side.deck.pop_front()
+	var card: Array = Catalog.CARDS[revealed]
+	var summon: bool = card[2] == "unit"
+	var open: int = side.field.find(null)
+	event.wager = revealed
+	_note("%s revealed %s in a wager." % [side.name, card[0]])
+	if key == Grave.JESTER and summon:
+		side.hand.append(revealed)
+		if foe.field[lane] != null:
+			_bind(foe.field[lane], Catalog.card_name(key))
+			event.bound_lanes = [lane]
+	elif key == Grave.EYES and card[2] in SPELL_KINDS:
+		side.hand.append(revealed)
+		event.milled = _mill(foe, 2)
+	elif key == Grave.HANDS and summon and card[3] <= 3 and not Catalog.LEGENDS.has(revealed) and open >= 0:
+		_put_summon(side, open, revealed)
+		event.wager_lane = open
+		_note("Deck of Hands put %s into play." % card[0])
+	else:
+		side.fallen.append(revealed)
+		match key:
+			Grave.JESTER:
+				_mill(side, 1)
+				event.milled = _mill(foe, 1)
+			Grave.EYES:
+				if not side.deck.is_empty(): side.hand.append(side.deck.pop_front())
+			Grave.HANDS: _heal_player(side, 2)
+
 static func _reclaim_index(side: Dictionary) -> int:
-	var fallen: Array = side.get("fallen", [])
+	var fallen := _burials(side)
 	for index in range(fallen.size() - 1, -1, -1):
 		var key: String = fallen[index]
 		var card: Array = Catalog.CARDS[key]
@@ -1727,10 +1869,11 @@ static func unit_attack(unit: Dictionary) -> int:
 	var fire_attack := 0
 	for item: Dictionary in unit.get("equipment", []):
 		if "red_fire_infusion" in item.get("fire_infusions", []): fire_attack += 1
+	var night_attack: int = Grave.NIGHT_ATTACK.get(unit.key, 0) if unit.get("night", false) else 0
 	return maxi(0, int(unit.attack) + int(unit.get("enchantment_attack", 0)) + int(unit.get("turn_attack", 0))
 		+ int(unit.get("hive_attack", 0)) + int(unit.get("pack_attack", 0)) + int(_is_tempered(unit))
 		+ int(unit.get("leyfed", false)) + int(unit.get("flock_attack", 0))
-		+ int(unit.get("mayor_attack", 0)) + int(unit.get("crew_attack", 0)) + fire_attack - int(unit.get("weakening", 0)))
+		+ int(unit.get("mayor_attack", 0)) + int(unit.get("crew_attack", 0)) + fire_attack + night_attack - int(unit.get("weakening", 0)))
 
 static func _is_tempered(unit: Dictionary) -> bool:
 	return not unit.get("equipment", []).is_empty() and unit.key in Catalog.TEMPERED_GOLEMS
@@ -1785,6 +1928,7 @@ static func _deathtouch(source: Dictionary, damage: int) -> bool:
 
 static func unit_feats(unit: Dictionary, include_hive := true) -> Array[String]:
 	var feats := Catalog.card_feats(unit.key)
+	if unit.key == "corrupted_pyre_oak" and unit.get("night", false): feats.append("Trample")
 	if "Watchful" not in feats and _equipment_count(unit, "ice_badge") > 0 and _is_snowman(unit):
 		feats.append("Watchful")
 	if unit.get("confluence", false):
@@ -1793,6 +1937,7 @@ static func unit_feats(unit: Dictionary, include_hive := true) -> Array[String]:
 	for item: Dictionary in unit.get("equipment", []):
 		for grant: String in Catalog.card_feats(item.key):
 			if grant not in feats: feats.append(grant)
+		if item.key == Grave.BATON and unit.get("night", false) and "First Strike" not in feats: feats.append("First Strike")
 		if item.key == "ben_ten_tachi" and item.get("confluence", false) and "Twin Blow" not in feats:
 			feats.append("Twin Blow")
 		var infusions: Array = item.get("fire_infusions", [])

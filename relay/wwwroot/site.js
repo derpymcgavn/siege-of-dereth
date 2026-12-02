@@ -5,6 +5,10 @@ const signOut = document.querySelector("#sign-out");
 const scoreStatus = document.querySelector("#score-status");
 const table = document.querySelector("#scores");
 const refresh = document.querySelector("#refresh");
+const playBrowser = document.querySelector("#play-browser");
+if (playBrowser) fetch("/api/play").then(response => response.json()).then(result => {
+  playBrowser.hidden = !result.ready;
+}).catch(() => {});
 
 async function request(path, data) {
   const response = await fetch(path, data === undefined ? {} : {
