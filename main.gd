@@ -222,6 +222,7 @@ func _solo(trial := "") -> void:
 	var preset_fields := {
 		Catalog.FROST_DECK: Battlefields.FROST_HAVEN, Catalog.LOST_LIGHT_DECK: Battlefields.LOST_LIGHT,
 		Catalog.ICE_TACHI_DECK: Battlefields.GREEN_MIRE, Catalog.REED_MASKS_DECK: Battlefields.GREEN_MIRE,
+		Catalog.Drudge.DECK: Battlefields.DRUDGE_FORT,
 	}
 	var practice_field: String = preset_fields.get(trial, battlefield)
 	session.solo(deck, Catalog.recipe(solo_preset), practice_field)
@@ -524,6 +525,10 @@ func _battle_controls(parent: Node, snapshot: Dictionary, own_seat: int, actiona
 	var turn_badge := UI.badge("Round %d · %s" % [snapshot.round, turn_label], turn_ink, TABLE_INK)
 	turn_badge.size_flags_horizontal = SIZE_EXPAND_FILL
 	status.add_child(turn_badge)
+	if Rules.array_active(snapshot.sides[0], snapshot.sides[1]):
+		var array_badge := UI.badge("Array active", UI.GOLD, TABLE_INK)
+		array_badge.tooltip_text = Catalog.rules_text(Catalog.Forge.ARRAY)
+		status.add_child(array_badge)
 	var log_button := UI.button("Log", _open_battle_log)
 	log_button.tooltip_text = "Open the battle log"
 	status.add_child(log_button)
@@ -604,10 +609,20 @@ func _hand(board: Node, own: Dictionary, foe: Dictionary, actionable: bool) -> v
 	var tuning := UI.row(hand_heading, 4)
 	for index in Catalog.COLORS.size():
 		var color: String = Catalog.COLORS[index]
-		var option := UI.button(color.capitalize(), func() -> void: _send("play", pick.index, "conduit_color", index), "icon-" + color)
+		var option := UI.button(color.capitalize(), func() -> void:
+			if pick.get("kind") == "land_color":
+				_send("tap_land", pick.index, "none", index)
+			else:
+				_send("play", pick.index, "conduit_color", index)
+		, "icon-" + color)
 		option.name = "Tune_" + color
 		tuning.add_child(option)
-	target_updates.append(func() -> void: tuning.visible = pick.get("kind") == "tune")
+		target_updates.append(func() -> void:
+			option.visible = pick.get("kind") == "tune" or color in pick.get("colors", [])
+			option.text = {"blue": "Water", "violet": "Void"}.get(color, color.capitalize()) \
+				if pick.get("kind") == "land_color" else color.capitalize()
+		)
+	target_updates.append(func() -> void: tuning.visible = pick.get("kind") in ["tune", "land_color"])
 	var end_turn := UI.button("End turn", func() -> void: _send("end"))
 	end_turn.name = "EndTurn"
 	end_turn.theme_type_variation = &"PrimaryButton"
@@ -630,6 +645,10 @@ func _hand(board: Node, own: Dictionary, foe: Dictionary, actionable: bool) -> v
 		var allowed: bool = actionable and Rules.card_reason(own, key, foe) == ""
 		var tile := CardTile.new()
 		tile.configure(key, HAND_CARD_WIDTH, false, true)
+		if key in Catalog.Forge.ASSEMBLY:
+			var cost := Rules.cast_cost(own, key, foe)
+			tile.tooltip_text += "\nCosts %d mana with your current artifacts." % cost
+			tile.face.set_discounted_cost(cost)
 		tile.preview_requested.connect(inspector.preview_on)
 		tile.inspect_requested.connect(inspector.inspect)
 		tile.pressed.connect(func() -> void: _hand_click(index))
@@ -923,14 +942,29 @@ func _location_list(parent: Node, side: Dictionary, enemy: bool, actionable: boo
 		row = LandRow.new()
 		row.name = "OpponentLands" if enemy else "PlayerLands"
 		row.size_flags_horizontal = SIZE_EXPAND_FILL
-		if not enemy:
-			row.tap_requested.connect(func(index: int) -> void: _send("tap_land", index))
+		if enemy:
+			row.can_target = func(index: int) -> bool: return _legal_pick("foe_land", index)
+			row.target_requested.connect(func(index: int) -> void: _send("play", pick.index, "foe_land", index))
+		else:
+			row.tap_requested.connect(_land_click)
 		row.inspect_requested.connect(inspector.inspect)
 		parent.add_child(row)
 		land_rows[enemy] = row
 	else:
 		row.reparent(parent, false)
 	row.sync(side, actionable)
+	if enemy: target_updates.append(row.update_targets)
+
+func _land_click(index: int) -> void:
+	var own: Dictionary = session.view.sides[session.local_seat]
+	var colors := Catalog.land_colors(own.towns[index])
+	if colors.size() == 1:
+		_send("tap_land", index)
+		return
+	pick = {} if pick.get("kind") == "land_color" and pick.index == index \
+		else {"kind": "land_color", "index": index, "colors": colors, "key": own.towns[index]}
+	session.message = ""
+	_refresh_targeting()
 
 func _field_support(parent: Node, side: Dictionary, enemy: bool, actionable: bool) -> void:
 	_equipment_row(parent, side, enemy, actionable)
@@ -973,7 +1007,7 @@ func _field_support(parent: Node, side: Dictionary, enemy: bool, actionable: boo
 func _field_mana_buttons(rows: Node, side: Dictionary, actionable: bool) -> void:
 	for lane in side.field.size():
 		var unit: Variant = side.field[lane]
-		if unit == null or unit.key != "mosswart_shaman": continue
+		if unit == null or unit.key not in Catalog.GREEN_CHANNELERS: continue
 		var caption := "Tap %s · %s" % [Catalog.card_name(unit.key), Catalog.LANES[lane]]
 		var ready := not Rules.mana_source_color(side, "tap_shaman", lane).is_empty()
 		var button := _mana_button(caption, "tap_shaman", lane, "green", actionable and ready)
@@ -1072,11 +1106,12 @@ func _action_status(snapshot: Dictionary, actionable: bool) -> String:
 		"card":
 			if pick.key in Catalog.FIRE_INFUSIONS: return "Choose a highlighted Sword of Lost Light bearer."
 			if pick.key == "nullify_creature_magic": return "Choose a highlighted enchantment by the opposing hero."
-			if pick.key == "nullify_item_magic": return "Choose a highlighted card in the opposing artifact row."
+			if pick.key == "nullify_item_magic": return "Choose a highlighted opposing artifact."
 			if pick.key == "grave_rat": return "Choose an open position or reinforce a highlighted Grave Rat pack."
 			return "Choose a highlighted target for %s." % Catalog.card_name(pick.key)
 		"equipment": return "Choose a summon to fit with %s." % Catalog.card_name(pick.key)
 		"tune": return "Tune the Conduit."
+		"land_color": return "Choose one mana color for %s." % Catalog.card_name(pick.key)
 		_: return "Tap a location for mana, play a card, or attack."
 
 func _hand_click(index: int) -> void:

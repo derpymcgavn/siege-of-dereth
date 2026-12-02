@@ -1,9 +1,12 @@
 extends RefCounted
 
 const Chronicle := preload("res://chronicle_cards.gd")
+const Forge := preload("res://forge_cards.gd")
+const Drudge := preload("res://drudge_cards.gd")
 const DECK_SIZE := 60
 const HAND_SIZE := 5
 const COLORS := ["green", "blue", "red", "violet"]
+const DUAL_LANDS := {"tou_tou": ["violet", "blue"], "dark_isle": ["violet", "blue"]}
 const CARD_COLORS := COLORS + ["colorless"]
 const COLOR_INK := {"green": "#accb8e", "blue": "#a3cde9", "red": "#efa08a", "violet": "#d4b7fa", "colorless": "#e3d7b5"}
 const MECHANIC_NAMES := {
@@ -20,6 +23,7 @@ const FOUNDRY_DECK := "Obsidian Foundry"
 const ARSENAL_DECK := "Aetherium Arsenal"
 const KNATH_DECK := "K’nath Leyline Surge"
 const CONDUIT := "leyline_conduit"
+const GREEN_CHANNELERS := ["mosswart_shaman", "forge_timaru_channeler"]
 const CHICKEN := "chicken_token"
 const COLONEL := "colonel_whitefeather"
 const FEED_SACK := "poggets_feed_sack"
@@ -97,6 +101,9 @@ const CONFLUENCE := {
 	COLONEL: ["red", "Hatch an extra Chicken."],
 }
 const KEYWORD_HINTS := {
+	"Assembly": "Pay 1 less generic mana for each artifact you control, including unfitted gear, relics, artifact summons and artifact locations. Required colors still apply.",
+	"Prismwork": "Spend 1 mana from each available color before paying any remainder. The effect counts the colors actually spent.",
+	"Reclaim": "Return your most recent eligible artifact from the graveyard to your hand. Imprinting Mote cannot be reclaimed.",
 	"Twin Blow": "Deals combat damage in both the early and regular combat steps if it survives to the second step.",
 	"Watchful": "Attacks without tapping. It can still channel mana or use another tap ability and can attack once per turn.",
 	"Confluence": "If the bonus color is in your mana pool, one mana of that color automatically pays part of this card's cost and activates its bonus.",
@@ -119,6 +126,9 @@ const KEYWORD_HINTS := {
 	"Reed Crew": "This summon gains +1 attack for each other Reed Mask role you control. Count each role once.",
 }
 const PRACTICE_PRESETS := {
+	Drudge.DECK: "Try Drudge Horde",
+	Forge.SANCTUM_DECK: "Try Sanctum deck",
+	Forge.PRISM_DECK: "Try Prismwork deck",
 	OLTHOI_DECK: "Try brood deck", GRAVE_RAT_DECK: "Try graveyard deck",
 	FOUNDRY_DECK: "Try foundry deck", ARSENAL_DECK: "Try arsenal deck",
 	KNATH_DECK: "Try leyline deck", FLOCK_DECK: "Try flock deck", FROST_DECK: "Try snowman deck",
@@ -230,7 +240,7 @@ const CREATURE_TYPES := {
 	"Moarsman": ["lava_moarsman", "verdant_moarsman"],
 	"Falatacot": ["falatacot_missionary"],
 }
-const ENCHANTMENTS := {
+const BASE_ENCHANTMENTS := {
 	"edicts_quiddity": ["Virindi", 1, ""],
 	"hastening": ["Sclavus", 1, "Haste"],
 	"strength_earth": ["Olthoi", 1, "Trample"],
@@ -519,11 +529,14 @@ const BASE_CARDS := {
 }
 
 static var CARDS: Dictionary = BASE_CARDS.merged(Chronicle.CARDS).merged(MECHANIC_CARDS).merged(WINTER_CARDS) \
-	.merged(LOST_LIGHT_CARDS).merged(MOSSWART_CARDS)
-static var LEGENDS: Dictionary = BASE_LEGENDS.merged(Chronicle.LEGENDS)
-static var SPECIAL_TEXT: Dictionary = BASE_SPECIAL_TEXT.merged(Chronicle.SPECIAL_TEXT)
+	.merged(LOST_LIGHT_CARDS).merged(MOSSWART_CARDS).merged(Forge.CARDS).merged(Drudge.CARDS)
+static var LEGENDS: Dictionary = BASE_LEGENDS.merged(Chronicle.LEGENDS).merged(Drudge.LEGENDS)
+static var SPECIAL_TEXT: Dictionary = BASE_SPECIAL_TEXT.merged(Chronicle.SPECIAL_TEXT).merged(Forge.SPECIAL_TEXT).merged(Drudge.SPECIAL_TEXT)
+static var ENCHANTMENTS: Dictionary = BASE_ENCHANTMENTS.merged(Forge.ENCHANTMENTS).merged(Drudge.ENCHANTMENTS)
 
 static func story_for(key: String) -> String:
+	if key in Drudge.CARDS: return Drudge.STORY
+	if key in Forge.CARDS: return Forge.SET_NAME
 	if key == BRAGARA or key in REED_MASKS: return REED_MASKS_DECK
 	if key in MOSSWART_CARDS: return ICE_TACHI_DECK
 	if key == LOST_LIGHT_SWORD or key in LOST_LIGHT_CARDS: return LOST_LIGHT_DECK
@@ -546,12 +559,16 @@ static func story_names() -> Array:
 	names[LOST_LIGHT_DECK] = true
 	names[ICE_TACHI_DECK] = true
 	names[REED_MASKS_DECK] = true
+	names[Forge.SET_NAME] = true
+	names[Drudge.STORY] = true
 	return names.keys()
 
 static func card_name(key: String) -> String:
 	return CARDS[key][0]
 
 static func creature_type(key: String) -> String:
+	if Drudge.FAMILY.has(key): return Drudge.FAMILY[key]
+	if Forge.FAMILY.has(key): return Forge.FAMILY[key]
 	if Chronicle.FAMILIES.has(key): return Chronicle.FAMILIES[key]
 	for name_text: String in CREATURE_TYPES:
 		if key in CREATURE_TYPES[name_text]: return name_text
@@ -560,15 +577,28 @@ static func creature_type(key: String) -> String:
 static func is_construct(key: String) -> bool:
 	return creature_type(key) in ["Golem", "Construct", "Hollow Minion", "Gear Knight"]
 
+static func is_artifact(key: String) -> bool:
+	return CARDS[key][2] == "artifact" or key in [Forge.RELAY, Drudge.BALLOON] or key in Forge.ARTIFACT_SUMMONS
+
+static func land_colors(key: String) -> Array:
+	return DUAL_LANDS.get(key, [CARDS[key][1]])
+
 static func is_equipment(key: String) -> bool:
-	return CARDS[key][2] == "artifact" and key not in [CONDUIT, FEED_SACK, "ice_box", "snowflake"]
+	return CARDS[key][2] == "artifact" and key not in [CONDUIT, FEED_SACK, "ice_box", "snowflake"] and key not in Forge.RELICS
+
+static func visual_key(key: String) -> String:
+	return Forge.VISUALS.get(key, Drudge.VISUALS.get(key, key))
 
 static func kind_name(key: String) -> String:
 	if key == CHICKEN: return "Token Summon"
 	match CARDS[key][2]:
 		"town":
+			if key == Forge.RELAY: return "Artifact Location"
+			if key in DUAL_LANDS: return "Dual Land"
 			return "Landmark" if CARDS[key].size() > 3 or key in ["thistledown", "cistern", "frostCistern"] else "Town"
-		"unit": return "Legendary" if LEGENDS.has(key) else "Summon"
+		"unit":
+			if is_artifact(key): return "Artifact Summon"
+			return "Legendary" if LEGENDS.has(key) else "Summon"
 		"artifact": return "Artifact"
 		"enchantment", "boost": return "Enchantment"
 		"sorcery": return "War Magic Sorcery" if key == "flame_wave" else "Sorcery"
@@ -623,7 +653,9 @@ static func reverse_matches(matches: Array[RegExMatch]) -> Array[RegExMatch]:
 static func _rules_text(key: String) -> String:
 	var info: Array = CARDS[key]
 	match info[2]:
-		"town": return "Tap to add 1 %s mana. Readies at the start of your turn." % info[1]
+		"town":
+			if key in DUAL_LANDS: return "Tap to choose 1 water (blue) or 1 void (violet) mana. Readies at the start of your turn."
+			return SPECIAL_TEXT.get(key, "Tap to add 1 %s mana. Readies at the start of your turn." % " or ".join(land_colors(key)))
 		"unit":
 			var family := creature_type(key)
 			var detail := "%d attack · %d health" % [info[4], info[5]]
@@ -642,7 +674,15 @@ static func _rules_text(key: String) -> String:
 			var detail := "Fit %d. Attach or move to a friendly summon on your turn. While attached, grants +%d attack, +%d health%s." % [
 				equip_cost(key), info[4], info[5], " and " + ", ".join(feats) if not feats.is_empty() else ""]
 			return detail + ("\n" + SPECIAL_TEXT[key] if SPECIAL_TEXT.has(key) else "")
-		"enchantment": return SPECIAL_TEXT[key] + "\nPersists. One copy in play per side."
+		"enchantment":
+			var text: String = SPECIAL_TEXT.get(key, "")
+			if Forge.ENCHANTMENTS.has(key) or Drudge.ENCHANTMENTS.has(key):
+				var aura: Array = ENCHANTMENTS[key]
+				var benefits: Array[String] = []
+				if aura[1] > 0: benefits.append("+%d attack" % aura[1])
+				if not aura[2].is_empty(): benefits.append(aura[2])
+				text = "Your %s summons gain %s." % [aura[0], " and ".join(benefits)]
+			return text + "\nPersists. One copy in play per side."
 		"sorcery": return SPECIAL_TEXT[key]
 		"damage": return SPECIAL_TEXT.get(key, "Deal %d damage to an opposing unit or player." % info[4])
 		"heal": return "Restore %d health to a friendly unit." % info[4]
@@ -664,13 +704,35 @@ static func valid_deck(value: Variant, allow_draft := false) -> bool:
 	return true
 
 static func equip_cost(key: String) -> int:
-	return 2 if CARDS[key][3] >= 4 else 1
+	return Forge.FIT_COSTS.get(key, 2 if CARDS[key][3] >= 4 else 1)
 
 static func starter(seat: String) -> Dictionary:
 	var source: Dictionary = STARTERS[seat]
 	return {"name": "%s starter" % seat, "home": source.home, "cards": source.opening + source.first + _expand_counts(source.rest)}
 
 const RECIPES := {
+	Drudge.DECK: [Drudge.FORT, {
+		Drudge.FORT: 4, "cragstone": 4, "holtburg": 4, "mayoi": 4, "glenden": 4, "linvak_menhir": 4,
+		"drudge_skulker": 4, "drudge_stalker": 4, "drudge_laborer": 4, Drudge.AVIATOR: 4, Drudge.BALLOON: 4,
+		Drudge.BONECRUNCH: 2, "drudge_woodland_wasp": 2, "drudge_white_wasp": 2,
+		Drudge.PLANS: 3, Drudge.RALLY: 3, "force": 2, "heal": 2,
+	}],
+	Forge.SANCTUM_DECK: ["tufa", {
+		"tufa": 4, "obsidian_menhir": 4, "lin": 4, "holtburg": 4, "dryreach": 4, "ayan": 4,
+		"forge_sanctum_runner": 4, "forge_pyreal_guard": 3, "forge_golem_frame": 3,
+		"forge_copper_observer": 4, "forge_burial_golem": 2, "forge_timaru_channeler": 3,
+		"forge_iron_rivets": 4, "forge_menhir_calibrator": 2,
+		"forge_kierien_spear": 3, "atlan_sword": 1, Forge.ARRAY: 1,
+		"forge_fracture": 2, "flame_wave": 2, "forge_temper_line": 2,
+	}],
+	Forge.PRISM_DECK: ["mayoi", {
+		"mayoi": 4, "cragstone": 1, Forge.RELAY: 3, "tufa": 4, "dryreach": 4, "tou_tou": 4, "dereth_graveyard": 4,
+		"forge_knight_courier": 4, "forge_copper_observer": 4, "forge_aetherium_warden": 2,
+		"forge_burial_golem": 3, "forge_hollow_iron": 3, "water_golem": 2,
+		CONDUIT: 2, "forge_aetherium_reservoir": 2, "forge_menhir_calibrator": 1,
+		"forge_kierien_spear": 2, "forge_sentinel_lens": 2, "quiddity_orb": 1, Forge.ARRAY: 1,
+		"forge_gear_foundation": 1, "forge_stasis_lattice": 2, "forge_unravel": 1, "force": 1, Forge.SALVAGE: 2,
+	}],
 	"Holtburg Wilds": ["holtburg", {
 		"holtburg": 4, "stonehold": 3, "arwic": 3, "yanshi": 3, "holtburg_menhir": 3, "alphus_menhir": 2, "lin": 4, "glenden": 2,
 		"olthoi_worker": 3, "olthoi_soldier": 3, "mosswart_shaman": 2, "drudge_skulker": 1, "banderling_scout": 3,
@@ -916,6 +978,9 @@ const RECIPES := {
 }
 
 const PRESET_FEATURED := {
+	Drudge.DECK: [Drudge.AVIATOR, "Raid with fast Drudges, launch Balloons over ground blockers, and strengthen the horde with Bonecrunch."],
+	Forge.SANCTUM_DECK: ["forge_golem_frame", "Put cheap artifacts into play, then assemble Golems for less mana. The New Singularity Array makes your whole board count."],
+	Forge.PRISM_DECK: ["forge_knight_courier", "Tap different colors for Prismwork, use the Gear Knight relay to discount Recover the Aetherium, and exploit the Array with artifact removal."],
 	ICE_TACHI_DECK: [ICE_TACHI, "Follow the Green Mire directions to the Mucker. Fit the Ice Tachi to bind opposing lanes while your Mosswarts attack."],
 	REED_MASKS_DECK: [BRAGARA, "Aerbax’s altered Mosswarts train four young scouts. Each distinct Reed Mask makes the others hit harder."],
 	LOST_LIGHT_DECK: [LOST_LIGHT_SWORD, "Find the Sword, fit it to a Guardian or Lich, then use all three Fire Infusions to unlock Twin Blow."],
@@ -975,10 +1040,9 @@ static func _expand_counts(counts: Dictionary) -> Array:
 
 static func color_summary(deck: Dictionary) -> String:
 	var colors := {}
-	colors[CARDS[deck.home][1]] = true
-	for key: String in deck.cards:
+	for key: String in [deck.home] + deck.cards:
 		if is_home(key):
-			colors[CARDS[key][1]] = true
+			for color: String in land_colors(key): colors[color] = true
 	var display: Array[String] = []
 	for color: String in COLORS:
 		if colors.has(color):

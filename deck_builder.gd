@@ -344,14 +344,17 @@ func _populate_collection() -> void:
 		var searchable := "%s %s %s %s %s" % [data[0], data[1], Catalog.kind_name(key), Catalog.rules_text(key), story]
 		if not query.is_empty() and not searchable.to_lower().contains(query):
 			continue
-		if affinity.selected > 0 and data[1] != Catalog.CARD_COLORS[affinity.selected - 1]:
-			continue
+		if affinity.selected > 0:
+			var colors := Catalog.land_colors(key) if data[2] == "town" else [data[1]]
+			if Catalog.CARD_COLORS[affinity.selected - 1] not in colors: continue
 		if legend_gallery:
 			if not Catalog.LEGENDS.has(key): continue
 		elif kind_filter.selected == 6:
 			if data[2] != "sorcery": continue
 		elif kind_filter.selected == 7:
 			if data[2] not in ["enchantment", "boost"]: continue
+		elif kind_filter.selected == 4:
+			if not Catalog.is_artifact(key): continue
 		elif kind_filter.selected > 0 and _type_group(data[2]) != kind_filter.selected:
 			continue
 		matching_cards.append(key)

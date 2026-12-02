@@ -40,7 +40,7 @@ func _initialize() -> void:
 	if args.size() > 1 and args[1] == "card-menhirs":
 		call_deferred("_capture_menhirs")
 		return
-	if args.size() > 1 and args[1] in ["frost-haven", "green-mire"]:
+	if args.size() > 1 and args[1] in ["frost-haven", "green-mire", "drudge-fort"]:
 		var site: String = args[1]
 		var folder := "card-lands/frost_haven" if site == "frost-haven" else site
 		var data: Dictionary = read_json(folder + "/terrain.json")

@@ -1,6 +1,7 @@
 extends HBoxContainer
 
 signal tap_requested(index: int)
+signal target_requested(index: int)
 signal inspect_requested(key: String)
 
 const Catalog := preload("res://catalog.gd")
@@ -13,6 +14,7 @@ const CARD_HEIGHT := 122.0
 var stacks := {}
 var lands: Array[Dictionary] = []
 var actionable := false
+var can_target := Callable()
 
 func _ready() -> void:
 	add_theme_constant_override("separation", 3)
@@ -35,6 +37,16 @@ func _ready() -> void:
 
 func sync(side: Dictionary, can_channel: bool) -> void:
 	actionable = can_channel
+	for index in lands.size():
+		if index < side.towns.size() and lands[index].key == side.towns[index]: continue
+		for land: Dictionary in lands:
+			land.button.get_parent().remove_child(land.button)
+			land.button.queue_free()
+		lands.clear()
+		for stack: Dictionary in stacks.values():
+			stack.members.clear()
+			stack.animating = -1
+		break
 	for index in side.towns.size():
 		var key: String = side.towns[index]
 		var color: String = Catalog.CARDS[key][1]
@@ -44,8 +56,6 @@ func sync(side: Dictionary, can_channel: bool) -> void:
 		var button: Button = lands[index].button
 		var face: BoardCard = lands[index].face
 		var rotating := face.tapped != tapped
-		button.disabled = tapped or not actionable
-		button.mouse_default_cursor_shape = CURSOR_ARROW if button.disabled else CURSOR_POINTING_HAND
 		var caption := Catalog.card_name(key)
 		var card_state := "Tapped" if tapped else "Ready"
 		button.accessibility_description = card_state
@@ -64,6 +74,15 @@ func sync(side: Dictionary, can_channel: bool) -> void:
 		_refresh_outline(button, face)
 	for color: String in Catalog.COLORS:
 		_layout_stack(color)
+	update_targets()
+
+func update_targets() -> void:
+	for index in lands.size():
+		var land := lands[index]
+		var button: Button = land.button
+		button.disabled = not _targetable(index) and (land.face.tapped or not actionable)
+		button.mouse_default_cursor_shape = CURSOR_ARROW if button.disabled else CURSOR_POINTING_HAND
+		_refresh_outline(button, land.face)
 
 func _add_land(key: String, index: int, tapped: bool) -> void:
 	var stack: Dictionary = stacks[Catalog.CARDS[key][1]]
@@ -72,7 +91,7 @@ func _add_land(key: String, index: int, tapped: bool) -> void:
 	button.accessibility_name = Catalog.card_name(key)
 	button.size = SLOT_SIZE
 	BoardCard.flatten_button(button)
-	button.pressed.connect(func() -> void: tap_requested.emit(index))
+	button.pressed.connect(_select_land.bind(index))
 	button.gui_input.connect(func(event: InputEvent) -> void:
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
 			button.accept_event()
@@ -123,15 +142,23 @@ func _layout_stack(color: String) -> void:
 	popup.clear()
 	for index: int in members:
 		var land: Dictionary = lands[index]
-		popup.add_item("%s · %s" % [Catalog.card_name(land.key), "Tapped" if land.face.tapped else "Ready"], index)
+		var colors := Catalog.land_colors(land.key)
+		var pair := " · Water / Void" if colors.size() > 1 else ""
+		popup.add_item("%s%s · %s" % [Catalog.card_name(land.key), pair, "Tapped" if land.face.tapped else "Ready"], index)
 
 func _select_land(index: int) -> void:
 	var land := lands[index]
-	if actionable and not land.face.tapped:
+	if _targetable(index):
+		target_requested.emit(index)
+	elif actionable and not land.face.tapped:
 		tap_requested.emit(index)
 	else:
 		inspect_requested.emit(land.key)
 
 func _refresh_outline(button: Button, face: BoardCard) -> void:
 	var highlight := not button.disabled and (button.is_hovered() or button.has_focus())
-	face.set_outline(UI.MINT if highlight else Color.TRANSPARENT)
+	var index := int(button.name.get_slice("_", 1))
+	face.set_outline(UI.GOLD if _targetable(index) else (UI.MINT if highlight else Color.TRANSPARENT))
+
+func _targetable(index: int) -> bool:
+	return can_target.is_valid() and can_target.call(index)

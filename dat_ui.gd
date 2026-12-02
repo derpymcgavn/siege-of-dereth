@@ -1,5 +1,7 @@
 extends RefCounted
 
+const Catalog := preload("res://catalog.gd")
+
 const PAPER := Color("#f1f5f2")
 const MUTED := Color("#acbeba")
 const GOLD := Color("#f0ce91")
@@ -12,6 +14,7 @@ static var strong_font: FontVariation
 
 static func art(key: String) -> Texture2D:
 	if key.begins_with("card-"):
+		key = "card-" + Catalog.visual_key(key.trim_prefix("card-"))
 		return load("res://assets/%s.png" % key) as Texture2D
 	if not textures.has(key):
 		var path := "res://assets/%s.png" % key

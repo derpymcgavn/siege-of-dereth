@@ -674,11 +674,12 @@ func graphics_restart() -> void:
 	if not failed: print("PASS saved display and graphics options restore after restart, and Cancel leaves them intact")
 
 func _test_rules() -> void:
-	check(Catalog.CARDS.size() == 565 and Catalog.preset_names().size() == 42, "565-card catalog and 42 presets")
+	check(Catalog.CARDS.size() == 626 and Catalog.preset_names().size() == 45, "626-card catalog and 45 presets")
 	for key: String in Catalog.CARDS:
-		check(ResourceLoader.exists("res://assets/card-%s.png" % key), "DAT art for " + key)
+		var visual := Catalog.visual_key(key)
+		check(ResourceLoader.exists("res://assets/card-%s.png" % visual), "DAT art for " + key)
 		if Catalog.CARDS[key][2] == "unit" and ("_" in key or Catalog.Chronicle.CARDS.has(key)):
-			var path := "res://assets/arena/%s.res" % Arena.ACTORS.get(key, key)
+			var path := "res://assets/arena/%s.res" % Arena.ACTORS.get(visual, visual)
 			if not check(ResourceLoader.exists(path), "native mob scene for " + key): continue
 			var packed := load(path) as PackedScene
 			var creature := packed.instantiate()
@@ -764,7 +765,160 @@ func _test_rules() -> void:
 	_test_winter_loot()
 	_test_lost_light()
 	_test_mosswart_rules()
-	if not failed: print("PASS 565 DAT card artworks, 42 decks, Ice Tachi and Reed Crew combat rules")
+	_test_sleepless_forges()
+	_test_array_and_dual_lands()
+	_test_drudge_horde()
+	if not failed: print("PASS 626 DAT card artworks, 45 decks, and artifact, dual-land, and Drudge combat rules")
+
+func _test_sleepless_forges() -> void:
+	var game := Rules.new()
+	game.start([Catalog.recipe(Catalog.Forge.SANCTUM_DECK), Catalog.recipe(Catalog.Forge.PRISM_DECK)], false)
+	var own: Dictionary = game.sides[0]
+	var foe: Dictionary = game.sides[1]
+	own.field[0] = _test_unit("forge_timaru_channeler", 1, 2)
+	own.hand = ["forge_iron_rivets", "forge_elysari_chisel", "forge_kierien_spear", "forge_sanctum_runner"]
+	own.mana.blue = 6
+	check(game.apply(0, "play", 0, "none", -1) == "" and Rules.cast_cost(own, "forge_sanctum_runner") == 2,
+		"an unfitted colorless artifact discounts Assembly")
+	check(game.apply(0, "equip", 0, "own", 0) == ""
+		and _play_and_equip(game, 0, 0, 0) and _play_and_equip(game, 0, 0, 0)
+		and Rules.cast_cost(own, "forge_sanctum_runner") == 0, "Assembly counts each equipped item once, down to zero")
+	check(game.apply(0, "play", 0, "own", 1) == "" and own.mana.blue == 0 and own.field[1].ready,
+		"Assembly uses the discounted cost and a colorless summon spends any color")
+	check(game.apply(0, "tap_shaman", 0, "none", -1) == "" and own.mana.green == 1
+		and game.apply(0, "tap_shaman", 0, "none", -1) != "", "Timaru Keeper channels green once when ready")
+
+	own.mana = {"green": 1, "blue": 1, "red": 4, "violet": 0}
+	own.hand = ["forge_knight_courier", "forge_aetherium_reservoir"]
+	check(game.apply(0, "play", 0, "own", 2) == "" and game.last_event.prismwork == 3
+		and own.field[2].ward == 3 and own.mana == {"green": 0, "blue": 0, "red": 3, "violet": 0},
+		"Prismwork prioritizes distinct colors and reports the mana actually paid")
+	check(game.apply(0, "play", 0, "none", -1) == "" and game.last_event.prismwork == 1
+		and own.field[1].ward == 1 and own.field[2].ward == 3 and not own.field[0].has("ward"),
+		"Reservoir wards only Constructs without lowering a stronger ward")
+	own.mana.green = 1
+	own.mana.blue = 1
+	own.poison = 4
+	own.health = 15
+	own.hand = ["forge_menhir_calibrator"]
+	check(game.apply(0, "play", 0, "none", -1) == "" and own.poison == 2 and own.health == 17,
+		"two-color Prismwork lets the Calibrator restore health and remove poison")
+
+	own.mana.violet = 2
+	own.fallen = ["forge_iron_rivets", "forge_kierien_spear", "forge_imprinting_mote", "forge_sanctum_maul"]
+	own.hand = ["forge_node_echo"]
+	check(game.apply(0, "play", 0, "none", -1) == "" and own.hand == ["forge_kierien_spear"]
+		and own.fallen == ["forge_iron_rivets", "forge_imprinting_mote", "forge_sanctum_maul"],
+		"Reclaim returns the most recent eligible artifact and skips the Mote")
+
+	own.field[1] = _test_unit("virindi_servant", 2, 3)
+	own.hand = ["edicts_quiddity", "forge_virindi_lattice"]
+	own.mana.blue = 8
+	check(game.apply(0, "play", 0, "none", -1) == "" and game.apply(0, "play", 0, "none", -1) == ""
+		and Rules.unit_attack(own.field[1]) == 3 and "Reach" in Rules.unit_feats(own.field[1]),
+		"multiple Virindi enchantments preserve one another's bonuses")
+	game.apply(0, "end", -1, "none", -1)
+	foe.hand = ["forge_stasis_lattice", "forge_unravel", "forge_unseat_core"]
+	foe.mana.blue = 3
+	foe.mana.violet = 3
+	check(game.apply(1, "play", 0, "foe", 2) != "" and game.apply(1, "play", 0, "foe", 0) == "",
+		"stasis rejects a large unfitted summon and binds an equipped summon")
+	check(game.apply(1, "play", 0, "foe_enchantment", 0) == ""
+		and Rules.unit_attack(own.field[1]) == 2 and "Reach" in Rules.unit_feats(own.field[1]),
+		"selective enchantment removal leaves the other grant in place")
+	check(game.apply(1, "play", 0, "foe_equipment", 0) == "" and "forge_iron_rivets" in own.hand
+		and "forge_iron_rivets" not in own.field[0].equipment.map(func(item: Dictionary) -> String: return item.key),
+		"artifact bounce detaches its bonus and returns the card to its owner")
+
+	for preset: String in [Catalog.Forge.SANCTUM_DECK, Catalog.Forge.PRISM_DECK]:
+		var duel := Rules.new()
+		duel.rng.seed = 402
+		duel.start([Catalog.starter("Elysa"), Catalog.recipe(preset)], false)
+		for round_number in 16:
+			if duel.winner >= 0: break
+			duel.apply(0, "end", -1, "none", -1)
+			var turns := 0
+			while duel.turn == 1 and duel.winner < 0 and turns < 45:
+				var move := duel.computer_action()
+				if not check(duel.apply(1, move[0], move[1], move[2], move[3]) == "", "legal " + preset + " AI action"): break
+				turns += 1
+			check(duel.winner >= 0 or duel.turn == 0, preset + " AI ends its turn")
+
+func _test_array_and_dual_lands() -> void:
+	var forge := Catalog.Forge
+	var game := Rules.new()
+	game.start([Catalog.recipe(forge.PRISM_DECK), Catalog.recipe(forge.SANCTUM_DECK)], false)
+	var own := game.sides[0]
+	var foe := game.sides[1]
+	own.towns = ["tou_tou", forge.RELAY]
+	own.tapped_towns = [false, false]
+	var blue := Catalog.COLORS.find("blue")
+	var violet := Catalog.COLORS.find("violet")
+	check(game.apply(0, "tap_land", 0, "none", -1) != "" and game.apply(0, "tap_land", 0, "none", 2) != "",
+		"Tou-Tou requires a valid color choice")
+	check(game.apply(0, "tap_land", 0, "none", blue) == "" and own.mana.blue == 1 and own.mana.violet == 0
+		and game.apply(0, "tap_land", 0, "none", violet) != "", "dual land produces only the chosen color")
+	check(Rules.cast_cost(own, "forge_sanctum_runner", foe) == 2, "artifact land discounts Assembly")
+	own.field[1] = _test_unit("forge_copper_observer", 1, 3)
+	check(Rules.cast_cost(own, "forge_sanctum_runner", foe) == 1, "an artifact summon discounts Assembly")
+	own.hand = [forge.ARRAY]
+	own.mana.blue = 0
+	own.mana.green = 6
+	foe.towns = ["tufa", "lin", "ayan"]
+	foe.tapped_towns = [true, false, true]
+	foe.field[0] = _test_unit("guard", 2, 4)
+	foe.enchantments = ["strength_earth"]
+	check(game.apply(0, "play", 0, "none", -1) == "" and Rules.artifact_count(own, foe) == 4
+		and Rules.artifact_count(foe, own) == 5, "the Array counts both boards and does not double count native artifacts")
+	check(Rules.cast_cost(own, forge.SALVAGE, foe) == 1, "Assembly keeps the colored pip")
+	own.hand = [forge.SALVAGE, "nullify_item_magic", "forge_unseat_core", "nullify_item_magic"]
+	own.deck = ["lin", "dark_isle", "drink"]
+	own.mana.green = 7
+	check(game.apply(0, "play", 0, "none", -1) == "" and own.mana.green == 6 and game.last_event.drawn == 2,
+		"the Array pays a colored requirement from a different mana pool")
+	check(game.apply(0, "play", 0, "foe_land", 1) == "" and foe.towns == ["tufa", "ayan"]
+		and foe.tapped_towns == [true, true] and "lin" in foe.fallen, "artifact removal can destroy a converted location")
+	check(game.apply(0, "play", 0, "foe_enchantment", 0) == "" and "strength_earth" in foe.hand,
+		"artifact bounce can return a converted enchantment")
+	check(game.apply(0, "play", 0, "foe", 0) == "" and foe.field[0] == null and "guard" in foe.fallen,
+		"artifact removal can destroy a converted summon")
+	game.apply(0, "end", -1, "none", -1)
+	foe.hand = ["nullify_item_magic", "force"]
+	foe.mana.red = 3
+	check(game.apply(1, "play", 0, "foe_equipment", 0) == "" and not Rules.array_active(foe, own)
+		and not Rules.target_is_legal(foe, own, "nullify_item_magic", "foe_land", 0)
+		and Rules.target_is_legal(foe, own, "nullify_item_magic", "foe_land", 1)
+		and not Rules.card_reason(foe, "force", own).is_empty(), "destroying the Array restores original types and mana requirements")
+	foe.towns = ["dark_isle"]
+	foe.tapped_towns = [false]
+	foe.mana.red = 0
+	foe.hand = ["belly_of_lead"]
+	check(game.computer_action() == ["tap_land", 0, "none", blue], "AI selects its spell’s color from a dual land")
+	game.apply(1, "end", -1, "none", -1)
+	check(game.apply(0, "tap_land", 0, "none", violet) == "" and own.mana.violet == 1,
+		"Tou-Tou readies next turn and can choose its other color")
+
+func _test_drudge_horde() -> void:
+	var drudge := Catalog.Drudge
+	var deck := Catalog.recipe(drudge.DECK)
+	check(Catalog.valid_deck(deck) and deck.home == drudge.FORT, "Drudge Horde is a legal 60-card deck")
+	var game := Rules.new()
+	game.start([deck, deck], false)
+	var own := game.sides[0]
+	own.mana.blue = 6
+	own.mana.green = 10
+	own.hand = [drudge.PLANS, drudge.AVIATOR, drudge.BONECRUNCH, drudge.RALLY]
+	own.deck = [drudge.BALLOON, "glenden", drudge.BALLOON]
+	check(game.apply(0, "play", 0, "none", -1) == "" and own.hand.back() == drudge.BALLOON,
+		"plans search for a balloon")
+	check(game.apply(0, "play", 0, "own", 1) == "" and game.last_event.get("balloon_lane") == 0
+		and own.field[0].key == drudge.BALLOON and drudge.BALLOON not in own.deck, "Aviator launches a balloon from the deck beside it")
+	check(Rules.lane_blocker(own.field[0], _test_unit("guard", 2, 4)) == null
+		and Rules.lane_blocker(own.field[0], _test_unit("drudge_laborer", 1, 3)) != null
+		and Rules.artifact_count(own, game.sides[1]) == 1, "Balloon is airborne, blocks with Skyguard, and counts as an artifact")
+	check(game.apply(0, "play", 0, "own", 2) == "" and game.apply(0, "play", 0, "none", -1) == ""
+		and Rules.unit_attack(own.field[0]) == 3 and own.field[1].max_health == 4,
+		"Bonecrunch and the rally strengthen the air crew")
 
 func _test_mosswart_rules() -> void:
 	var mire := Catalog.recipe(Catalog.ICE_TACHI_DECK)
@@ -1397,7 +1551,7 @@ func ui() -> void:
 	search.text = ""
 	builder.kind_filter.select(4)
 	builder.kind_filter.item_selected.emit(4)
-	check(main.find_child("DeckBuilder", true, false).matching_cards.size() == Catalog.CARDS.values().filter(func(card: Array) -> bool: return card[2] == "artifact").size(),
+	check(main.find_child("DeckBuilder", true, false).matching_cards.size() == Catalog.CARDS.keys().filter(Catalog.is_artifact).size(),
 		"artifacts have a dedicated collection filter")
 	await screenshot("godot-artifacts")
 	recipes.item_selected.emit(Catalog.preset_names().find("Cragstone’s Rebellion") + 1)
@@ -1709,6 +1863,10 @@ func void_screenshots() -> void:
 	check(tap != null and not tap.disabled and connection.view.sides[0].mana.violet == 0, "the violet starting land awaits a tap")
 	tap.pressed.emit()
 	await process_frame
+	check(main.find_child("Tune_blue", true, false).is_visible_in_tree() and main.find_child("Tune_violet", true, false).is_visible_in_tree(),
+		"Tou-Tou opens the water and void picker")
+	main.find_child("Tune_violet", true, false).pressed.emit()
+	await process_frame
 	check(connection.view.sides[0].mana.violet == 1 and tap.disabled,
 		"the land tap updates the violet pool and disables the spent source")
 	connection.game.sides[0].hand = ["nullify_creature_magic", "nullify_item_magic"]
@@ -1733,7 +1891,22 @@ func void_screenshots() -> void:
 	check(equipment.theme_type_variation == &"PrimaryButton", "Nullify Item Magic highlights the opposing Equipment")
 	equipment.pressed.emit()
 	check(connection.view.sides[1].equipment.is_empty(), "selecting the Equipment removes that exact item")
-	if not failed: print("PASS void deck preview, tapping UI, and both playable Nullify targets")
+	var state: Dictionary = connection.game.sides[0]
+	var opposing: Dictionary = connection.game.sides[1]
+	state.hand = [Catalog.Forge.ARRAY, "nullify_item_magic"]
+	state.mana.green = 8
+	opposing.towns = ["tufa", "mayoi", "lin"]
+	opposing.tapped_towns = [true, false, true]
+	connection._publish()
+	main.find_child("Hand_0", true, false).pressed.emit()
+	main.find_child("Hand_0", true, false).pressed.emit()
+	var lands := main.find_child("OpponentLands", true, false)
+	var target := lands.find_child("TapLand_1", true, false) as Button
+	check(not target.disabled and target.accessibility_name == "Mayoi", "the Array makes enemy lands clickable for artifact removal")
+	target.pressed.emit()
+	check(opposing.towns == ["tufa", "lin"] and lands.find_child("TapLand_1", true, false).accessibility_name == "Lin",
+		"the opponent’s land stack repacks after a destroyed land")
+	if not failed: print("PASS dual-land picker, all Nullify targets, and land stack removal")
 
 func mosswart_preview() -> void:
 	root.size = Vector2i(1360, 954)
@@ -1995,6 +2168,7 @@ func land_animations() -> void:
 		"duplicate lands have separate upright cards when played")
 	var menu := row.find_child("LandStack_violet", true, false) as MenuButton
 	menu.get_popup().id_pressed.emit(1)
+	main.find_child("Tune_violet", true, false).pressed.emit()
 	check(second.disabled and not first.disabled and own.tapped_towns == [false, true] and own.mana.violet == 1,
 		"only the clicked copy taps for mana")
 	var tap_motion: Tween = second_face.motion
@@ -2093,6 +2267,7 @@ func battle_table() -> void:
 	check(fresh.disabled and fresh.tooltip_text.contains("Summoning") and fresh.get_node("SummonFace").rotation_degrees == 0,
 		"a new non-Haste summon waits upright")
 	player_lands.find_child("TapLand_0", true, false).pressed.emit()
+	main.find_child("Tune_violet", true, false).pressed.emit()
 	attacker = main.find_child("OwnLane_0", true, false)
 	attacker.pressed.emit()
 	var blocker := main.find_child("FoeLane_0", true, false) as Button
@@ -2783,8 +2958,8 @@ func _test_void() -> void:
 	own.hand = ["dark_isle", "nether_bolt", "weakening_curse", "nullify_item_magic", "nullify_creature_magic", "belly_of_lead"]
 	check(own.mana.violet == 0 and game.apply(0, "play", 1, "face", -1) != "", "void needs tapped mana")
 	game.apply(0, "play", 0, "none", -1)
-	game.apply(0, "tap_land", 0, "none", -1)
-	game.apply(0, "tap_land", 1, "none", -1)
+	game.apply(0, "tap_land", 0, "none", Catalog.COLORS.find("violet"))
+	game.apply(0, "tap_land", 1, "none", Catalog.COLORS.find("violet"))
 	own.field[2] = _test_unit("martine_legend", 3, 4)
 	check(game.apply(0, "play", 0, "face", -1) == "" and foe.health == 17 and not own.martine_used, "Nether Bolt is Void Magic")
 	foe.field[0] = _test_unit("olthoi_warrior", 4, 4)

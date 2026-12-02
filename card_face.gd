@@ -18,6 +18,7 @@ var detailed := false
 var art_material: ShaderMaterial
 var pieces: Array[Dictionary] = []
 var tabletop_depth := false
+var mana_cost_label: Label
 
 static func frame_for(card: String) -> String:
 	var data: Array = Catalog.CARDS[card]
@@ -43,7 +44,7 @@ func configure(card: String, full := false, tabletop := false) -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
 	clip_contents = true
 	var data: Array = Catalog.CARDS[key]
-	var native: Texture2D = _texture("card-" + key)
+	var native: Texture2D = _texture("card-" + Catalog.visual_key(key))
 	var normal := frame_id in ["green", "blue", "red", "gold", "violet"]
 	var layout := 0 if normal else (2 if frame_id == "menhir" else 1)
 	var tone := Color(Catalog.COLOR_INK[data[1]])
@@ -71,7 +72,9 @@ func configure(card: String, full := false, tabletop := false) -> void:
 	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_place(title, Rect2(.12, .054, .76, .066) if normal else Rect2(.10, .540, .72, .052), .089 if tabletop else .075, title, true)
 	if normal:
-		var kind := ("Mana Land · " + str(data[1]).capitalize()) if data[2] == "town" else Catalog.kind_name(key)
+		var kind := Catalog.kind_name(key)
+		if key in Catalog.DUAL_LANDS: kind = "Dual Land · Water / Void"
+		elif data[2] == "town" and not Catalog.is_artifact(key): kind = "Mana Land · " + str(data[1]).capitalize()
 		_place(_label(kind, DARK, true), Rect2(.116, .546, .768, .04), .067 if tabletop else .057)
 
 	var text := _summary(data)
@@ -104,7 +107,8 @@ func configure(card: String, full := false, tabletop := false) -> void:
 			stats.add_theme_constant_override("outline_size", 4)
 			_place(stats, Rect2(.19, .801, .62, .036), .061)
 	elif normal and data[2] == "town":
-		_place(_label(str(data[1]).capitalize(), DARK, true), Rect2(.088, .914, .266, .047), .063)
+		var colors := "Water / Void" if key in Catalog.DUAL_LANDS else str(data[1]).capitalize()
+		_place(_label(colors, DARK, true), Rect2(.088, .914, .266, .047), .063)
 		_place(_label("+1 mana", DARK, true), Rect2(.646, .914, .265, .047), .062)
 
 	var cost := PanelContainer.new()
@@ -116,11 +120,16 @@ func configure(card: String, full := false, tabletop := false) -> void:
 	inset.set_corner_radius_all(15)
 	inset.set_border_width_all(1)
 	cost.add_theme_stylebox_override("panel", inset)
-	var amount := _label("+1" if data[2] == "town" else str(data[3]), tone.lightened(.12), true)
-	cost.add_child(amount)
-	_place(cost, Rect2(.747, .15, .105, .065), .078, amount)
+	mana_cost_label = _label("+1" if data[2] == "town" else str(data[3]), tone.lightened(.12), true)
+	cost.add_child(mana_cost_label)
+	_place(cost, Rect2(.747, .15, .105, .065), .078, mana_cost_label)
 	resized.connect(_size_labels)
 	_size_labels()
+
+func set_discounted_cost(cost: int) -> void:
+	if cost < int(Catalog.CARDS[key][3]):
+		mana_cost_label.text = str(cost)
+		mana_cost_label.add_theme_color_override("font_color", Color("#b9efcb"))
 
 func _draw() -> void:
 	if not tabletop_depth: return
@@ -151,6 +160,11 @@ func show_land_view(view: String) -> void:
 	art_material.set_shader_parameter("miniature_art", artwork.get_width() <= 64)
 
 func _summary(data: Array) -> String:
+	if data[2] == "enchantment" and (key in Catalog.Forge.ENCHANTMENTS or key in Catalog.Drudge.ENCHANTMENTS):
+		return Catalog.rules_text(key).get_slice("\n", 0)
+	if data[2] == "unit" and (key in Catalog.Forge.SPECIAL_TEXT or key in Catalog.Drudge.SPECIAL_TEXT):
+		var feats := " · ".join(Catalog.card_feats(key))
+		return (feats + "\n" + Catalog.SPECIAL_TEXT[key]).strip_edges()
 	if key in Catalog.REED_MASKS:
 		return " · ".join(Catalog.card_feats(key)) + "\nReed Crew · +1 ATK per other role"
 	match key:
@@ -184,7 +198,11 @@ func _summary(data: Array) -> String:
 			if Catalog.SPECIAL_TEXT.has(key) and feats.is_empty(): return Catalog.SPECIAL_TEXT[key]
 			var family := Catalog.creature_type(key)
 			return " · ".join(([family] + feats).filter(func(term: String) -> bool: return not term.is_empty()))
-		"town": return "Tap to add 1 %s mana." % data[1]
+		"town":
+			if key in Catalog.DUAL_LANDS: return "Tap for 1 water or 1 void mana."
+			return Catalog.SPECIAL_TEXT.get(key, "Tap to add 1 %s mana." % data[1])
+		"artifact" when key == Catalog.Forge.ARRAY:
+			return "Both sides’ locations, summons and enchantments count as artifacts. Spend any color."
 		"damage": return Catalog.SPECIAL_TEXT.get(key, "%d damage to a unit or player." % data[4])
 		"heal": return "Restore %d health to an ally." % data[4]
 		"boost": return "An ally gains +%d attack." % data[4]

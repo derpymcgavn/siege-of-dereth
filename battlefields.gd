@@ -7,6 +7,7 @@ const ROYAL_HIVE_FLOOR := -90.0
 const FROST_HAVEN := "frost_haven"
 const LOST_LIGHT := "lost_light_halls"
 const GREEN_MIRE := "green_mire_camp"
+const DRUDGE_FORT := "drudge_fort"
 const LOST_LIGHT_CELL := "01CE011E"
 const LOST_LIGHT_FLOOR := -18.0
 # Menhir offsets put the duel beside the original ring and keep it in the camera's background.
@@ -22,6 +23,7 @@ const MAPS := {
 	FROST_HAVEN: ["Frost Haven", "frost-haven", Vector2(36, -136)],
 	LOST_LIGHT: ["Halls of the Lost Light", "lost-light-halls", Vector2(50, 42)],
 	GREEN_MIRE: ["Green Mire Mosswart Camp", "green-mire", Vector2(29.4, -11.7)],
+	DRUDGE_FORT: ["Drudge Fort · West of Cragstone", "drudge-fort", Vector2(11, -117)],
 }
 
 static func title(key: String) -> String:

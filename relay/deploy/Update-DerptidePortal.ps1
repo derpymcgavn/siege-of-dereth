@@ -6,7 +6,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repo = 'derpymcgavn/siege-of-dereth'
-$tag = 'v0.3.0'
+$tag = 'v0.4.0'
 $taskName = 'Siege of Dereth Relay'
 $caddy = Join-Path $CaddyDirectory 'caddy.exe'
 $config = Join-Path $CaddyDirectory 'Caddyfile'

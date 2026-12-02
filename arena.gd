@@ -139,6 +139,7 @@ func _ready() -> void:
 		voices.append(voice)
 	_configure_light()
 	if battlefield == Battlefields.FROST_HAVEN and DisplayServer.get_name() != "headless": _add_snowfall()
+	if battlefield == Battlefields.DRUDGE_FORT: _add_drudge_spectators()
 	for seat in 2:
 		var height := 2.88 if leader_keys[seat] == Catalog.OLTHOI_QUEEN_CARD else 1.78
 		var leader := _actor(leader_keys[seat], seat, _location(seat, -1), height)
@@ -213,7 +214,8 @@ func sync(snapshot: Dictionary, match_generation: int) -> void:
 				continue
 			if not is_instance_valid(active) or active.get_meta("card", "") != card.key:
 				if is_instance_valid(active): active.queue_free()
-				var skin: String = ACTORS.get(card.key, card.key)
+				var visual := Catalog.visual_key(card.key)
+				var skin: String = ACTORS.get(visual, visual)
 				var height := 1.37 if card.key in ["rebel", "guard", "archer", "scout", "vanguard"] else 1.56
 				if Catalog.LEGENDS.has(card.key): height = 1.80 if card.key != "baelzharon_legend" else 2.05
 				if card.key == "grave_rat": height = .63
@@ -224,6 +226,7 @@ func sync(snapshot: Dictionary, match_generation: int) -> void:
 				if Catalog.creature_type(card.key) == "Mosswart": height = 1.50 if card.key == Catalog.BRAGARA else 1.10
 				if card.key == "abominable_snowman": height = 2.28
 				if Catalog.creature_type(card.key) == "K’nath": height = .90 if card.key == "knath_mother" else .64
+				if card.key == Catalog.Drudge.BALLOON: height = 2.5
 				var pawn := _actor(skin, seat, _location(seat, lane), height)
 				pawn.set_meta("card", card.key)
 				units[id] = pawn
@@ -519,6 +522,9 @@ func _camera_positions() -> Array[Vector3]:
 	if battlefield == Battlefields.GREEN_MIRE:
 		if wide_camera: return [origin + Vector3(-10, 6.8, -12), origin + Vector3(2.0, .3, 2.6)]
 		return [origin + Vector3(-3.3, 3.4, -7.7), origin + Vector3(.55, .68, 1.0)]
+	if battlefield == Battlefields.DRUDGE_FORT:
+		if wide_camera: return [origin + Vector3(-13, 10, -21), origin + Vector3(3, 2.6, 4)]
+		return [origin + Vector3(-5, 5.0, -15), origin + Vector3(1.0, 2.1, 2.8)]
 	if battlefield != Battlefields.DEFAULT:
 		var direction := -1.0 if battlefield == "tufa_menhir" else 1.0
 		var eye := origin + (Vector3(17, 12, 19 * direction) if wide_camera else Vector3(6.7, 3.9, 9.8 * direction))
@@ -564,6 +570,23 @@ func _location(seat: int, lane: int) -> Vector3:
 	var world_z := center.y + .50 if lane < 0 else center.y + (float(lane) - 1.0) * lane_spacing
 	return Vector3(world_x, _ground(world_x, world_z) + .05, world_z)
 
+func _add_drudge_spectators() -> void:
+	var spectators := [
+		["drudge_stalker", Vector2(5, -111)], ["drudge_laborer", Vector2(8, -109.8)],
+		["drudge_aviator", Vector2(14.5, -110.5)], ["drudge_stalker", Vector2(18, -110)],
+		["drudge_laborer", Vector2(21, -108.8)], ["drudge_stalker", Vector2(2, -113.5)],
+	]
+	for spectator: Array in spectators:
+		var point: Vector2 = spectator[1]
+		var watcher := _actor(spectator[0], 0, Vector3(point.x, _ground(point.x, point.y), point.y), 1.55)
+		watcher.name = "DrudgeSpectator"
+		watcher.look_at(Vector3(center.x, watcher.position.y, center.y), Vector3.UP, true)
+	var balloon := _actor(Catalog.Drudge.BALLOON, 0, Vector3(11, 65.5, -106), 3.7)
+	balloon.name = "FortBalloon"
+	var drift := balloon.create_tween().set_loops().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	drift.tween_property(balloon, "position", Vector3(13, 66.2, -104.5), 5.4)
+	drift.tween_property(balloon, "position", balloon.position, 5.4)
+
 func _actor(key: String, seat: int, position: Vector3, height: float) -> Node3D:
 	if not actors.has(key):
 		actors[key] = load(ART + key + ".res") as PackedScene
@@ -573,6 +596,7 @@ func _actor(key: String, seat: int, position: Vector3, height: float) -> Node3D:
 	rig.name = "Model"
 	var factor := height / maxf(float(rig.get_meta("height", 1.0)), .1)
 	rig.scale = Vector3.ONE * factor
+	if key == Catalog.Drudge.BALLOON: rig.position.y = .5
 	actor.add_child(rig)
 	pieces.add_child(actor)
 	actor.position = position
@@ -648,7 +672,7 @@ func _animate(cue: Dictionary, previous: Dictionary, snapshot: Dictionary) -> vo
 	var color := Color("#ffe4a6")
 	if not title.is_empty(): color = ELEMENT_INK.get(cue.get("mana_color", Catalog.CARDS[card][1]), color)
 	var hero := _location(seat, -1) + Vector3.UP * 1.12
-	var target_lane := -1 if zone in ["face", "foe_enchantment"] else lane
+	var target_lane := -1 if zone in ["face", "foe_enchantment", "foe_land"] else lane
 	if zone == "foe_equipment": target_lane = int(cue.get("equipment_lane", -1))
 	var end := _location(seat if zone == "own" or zone == "none" else 1 - seat, target_lane) + Vector3.UP * .89
 	match cue.kind:
@@ -699,6 +723,9 @@ func _animate(cue: Dictionary, previous: Dictionary, snapshot: Dictionary) -> vo
 			if cue.has("raised_lane"):
 				scene_label.text = "%s raises the dead" % title
 				_aid_lanes(seat, [cue.raised_lane], ELEMENT_INK.violet, "Raised")
+			if cue.has("balloon_lane"):
+				scene_label.text = "Drudge Aviator launches a balloon"
+				_aid_lanes(seat, [cue.balloon_lane], ELEMENT_INK.blue, "Launch")
 			if cue.has("chronicle_notice") or cue.has("chronicle_hit"):
 				var victim := _location(1 - seat, lane) + Vector3.UP * .85
 				if cue.has("chronicle_hit"):
@@ -795,7 +822,14 @@ func _animate(cue: Dictionary, previous: Dictionary, snapshot: Dictionary) -> vo
 		"equipment_play":
 			scene_label.text = title + " enters play"
 			if card == Catalog.CONDUIT: scene_label.text = "%s · %s" % [title, str(cue.mana_color).capitalize()]
-			_burst(hero, color, "portal", 8, .46)
+			if card == Catalog.Forge.ARRAY:
+				scene_label.text = "New Singularity Array · Both boards become artifacts"
+				for side in 2:
+					var player := _location(side, -1) + Vector3.UP
+					_burst(player, ELEMENT_INK.violet, "portal", 15, .84)
+					_glow_at(player, ELEMENT_INK.violet, 4.6, 1.0)
+			else:
+				_burst(hero, color, "portal", 8, .46)
 			_sound("portal")
 		"heal", "boost", "rally", "artifact":
 			scene_label.text = title + " fitted" if cue.kind == "artifact" else title

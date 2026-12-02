@@ -192,8 +192,9 @@ func _play_on(face: Control) -> void:
 	if DisplayServer.get_name() == "headless": return
 	var kind: String = Catalog.CARDS[face.key][2]
 	is_menhir = face.key in Catalog.MENHIR_CARDS
-	is_relic = kind != "unit" and ResourceLoader.exists("res://assets/arena/card-item-%s.res" % face.key)
-	var model_key: String = Arena.ACTORS.get(face.key, face.key) if kind == "unit" else "card-item-" + face.key
+	var visual := Catalog.visual_key(face.key)
+	is_relic = kind != "unit" and ResourceLoader.exists("res://assets/arena/card-item-%s.res" % visual)
+	var model_key: String = Arena.ACTORS.get(visual, visual) if kind == "unit" else "card-item-" + visual
 	if is_menhir: model_key = "menhir-" + face.key
 	var model_path := "res://assets/arena/%s.res" % model_key
 	if kind == "unit" and ResourceLoader.exists("res://assets/arena/card-preview-%s.res" % model_key):

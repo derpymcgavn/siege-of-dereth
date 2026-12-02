@@ -351,9 +351,11 @@
       return copies || home ? [{ index, copies, home }] : [];
     })]));
     const cardByKey = new Map(cards.map(card => [card.key, card]));
+    const isArtifact = card => card.artifact || card.kind === 'artifact';
+    const matchesColor = (card, color) => card.color === color || (card.mana_colors || []).includes(color);
     const cardFeats = card => [...new Set([...card.feat.split(' · '), card.hive_feat].filter(Boolean).map(feat => feat.replace(/^Venom \d+$/, 'Venom')))];
     const findText = new Map(cards.map(card => [card.key, normalize([card.name, card.color, card.type, card.family, card.story, card.rules, card.feat, cardFeats(card).includes('Venom') ? 'poison' : '', card.menhir ? 'menhir ring mana land' : ''].join(' '))]));
-    const cardCount = (color, group) => cards.filter(card => card.color === color && (!group || groupOf(card) === group)).length;
+    const cardCount = (color, group) => cards.filter(card => matchesColor(card, color) && (!group || groupOf(card) === group)).length;
     const unused = cards.filter(card => uses.get(card.key).length === 0);
     const option = (label, value) => new Option(label, value);
     const filters = ['search', 'color', 'type', 'feat', 'story', 'deck', 'sort', 'unused'].map(get);
@@ -386,6 +388,7 @@
     Object.entries(groups).forEach(([key, label]) => get('type').add(option(label, key)));
     get('type').add(option('Legends', 'legend'));
     get('type').add(option('Menhir Rings', 'menhir'));
+    if (cards.some(card => (card.mana_colors || []).length > 1)) get('type').add(option('Dual lands', 'dual'));
     get('feat').add(option('All feats', ''));
     [...new Set(cards.flatMap(cardFeats))].sort().forEach(feat => get('feat').add(option(feat, feat)));
     get('story').add(option('All stories', ''));
@@ -403,8 +406,9 @@
       const selectedDeck = deckValue === '' ? null : decks[Number(deckValue)];
       const sort = get('sort').value;
       visible = cards.filter(card => {
-        const matchesType = type === 'legend' ? card.legend : type === 'menhir' ? card.menhir : groupOf(card) === type;
-        return (!color || card.color === color) && (!type || matchesType)
+        const matchesType = type === 'legend' ? card.legend : type === 'menhir' ? card.menhir
+          : type === 'artifact' ? isArtifact(card) : type === 'dual' ? (card.mana_colors || []).length > 1 : groupOf(card) === type;
+        return (!color || matchesColor(card, color)) && (!type || matchesType)
           && (!feat || cardFeats(card).includes(feat))
           && (!story || card.story === story)
           && (!selectedDeck || Boolean(selectedDeck.cards[card.key]) || selectedDeck.home === card.key)
@@ -524,6 +528,7 @@
     function renderAudit() {
       const enchantments = cards.filter(card => card.kind === 'enchantment').length;
       const artifacts = cards.filter(card => card.kind === 'artifact').length;
+      const foundry = cards.filter(card => card.story === 'The Sleepless Forges');
       const feats = (color, feat) => cards.filter(card => card.color === color && card.kind === 'unit' && cardFeats(card).includes(feat)).length;
       const families = (color, family) => cards.filter(card => card.color === color && card.family === family).length;
       const priority = (name, evidence, proposal, label, filter = {}) => `
@@ -532,17 +537,47 @@
           <button type="button" data-browse="${escape(JSON.stringify(filter))}">${escape(label)}</button>
         </article>`;
       get('priorities').innerHTML = [
+        ...(foundry.length ? [
+          priority('Colorless artifacts change the curve',
+            cardByKey.has('forge_singularity_array')
+              ? `${cards.filter(card => card.color === 'colorless' && isArtifact(card)).length} colorless artifacts, including artifact summons. Assembly discounts each card by 1 per artifact in play.`
+              : `${cardCount('colorless', 'artifact')} artifacts can be cast using any mana.`,
+            'Play Golem Sanctum against red Rush and green Overrun. Track how early the first discounted Construct enters play.',
+            'See colorless artifacts', { color: 'colorless', type: 'artifact' }),
+          ...(cardByKey.has('forge_singularity_array') ? [
+            priority('The New Singularity Array changes the battlefield',
+              'Locations, summons and enchantments count as artifacts for both players. Either player can pay required colors with any mana.',
+              'Test whether playing the Array is worth exposing your own locations to opposing artifact removal.',
+              'See the Array', { search: 'New Singularity Array' }),
+          ] : []),
+          priority('Give Prismwork room to develop',
+            'Aetherium Courier and Aetherium Reservoir turn different mana colors into wards. Menhir Calibrator restores health and clears poison. Imprinting Mote and the Reclaimer recover small artifacts.',
+            'Compare Prismwork Assembly against a single-color deck. Check whether a third paid color is rewarding enough to justify the mana base.',
+            'See The Sleepless Forges', { story: 'The Sleepless Forges' }),
+          priority('Test the new persistent enchantments',
+            `There are now ${enchantments} persistent enchantments. Matching effects can stack. Unravel the Inscription can answer either a persistent enchantment or an artifact.`,
+            'Play the enchantment decks against Nullify Creature Magic and Unravel. See whether a second enchantment is worth committing into removal.',
+            'See persistent enchantments', { type: 'enchantment' }),
+        ] : []),
         priority('Test the two Nullify spells',
           `${sources.nullifyCreature} answers the ${enchantments} persistent enchantments. ${sources.nullifyItem} can destroy a card in the opposing artifact row, from a pool of ${artifacts} artifacts.`,
           'Start by testing two or three copies across your decks. If one color ends up controlling every permanent, try a narrower answer in another color.',
           'See both Nullify spells', { search: 'nullify' }),
         priority('Blue controls the lanes',
-          'Belly of Lead binds a summon, Portal Recall clears its lane, and Devour All Magic Other counters the opponent’s next spell.',
-          'Try a control payoff that rewards binding or recalling enemy summons.',
+          foundry.length
+            ? 'Kierien Stasis Lattice binds cheap or equipped summons. Unseat the Core returns opposing artifacts to hand.'
+            : 'Belly of Lead binds a summon, Portal Recall clears its lane, and Devour All Magic Other counters the opponent’s next spell.',
+          foundry.length
+            ? 'Compare returning an artifact to destroying it, especially against artifacts that do something when played.'
+            : 'Try a control payoff that rewards binding or recalling enemy summons.',
           'See blue sorceries', { color: 'blue', type: 'sorcery' }),
         priority('Red Shadows have an attack payoff',
-          `Red has ${feats('red', 'Rush')} Rush summons and ${families('red', 'Shadow')} Shadows. Shadow Lieutenant boosts the others when it attacks.`,
-          'Check how often the Lieutenant can attack before the rest of the lane line-up. A durable two-mana Shadow would give it a partner.',
+          `Red has ${feats('red', 'Rush')} Rush summons and ${families('red', 'Shadow')} Shadows. ` + (foundry.length
+            ? 'The Tou-Tou Shadow Courier rallies the others when it attacks with Equipment fitted.'
+            : 'Shadow Lieutenant boosts the others when it attacks.'),
+          foundry.length
+            ? 'Compare the Courier and Lieutenant as lead attackers, then try moving the Courier’s Equipment to another summon.'
+            : 'Check how often the Lieutenant can attack before the rest of the lane line-up. A durable two-mana Shadow would give it a partner.',
           'See red summons', { color: 'red', type: 'unit' }),
         priority('Green can protect and heal its board',
           `Might of the Lugians grants your current summons +2 attack and Breakthrough for the turn. Green has ${feats('green', 'Breakthrough')} printed Breakthrough summons.`,
