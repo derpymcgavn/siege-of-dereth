@@ -60,7 +60,7 @@ func configure(deck_store: RefCounted, card_inspector: Control, launch: Callable
 	var rewards := UI.panel(self, 5)
 	rewards.get_parent().size_flags_vertical = SIZE_FILL
 	var reward_row := UI.row(rewards, 10)
-	reward_status = UI.label(message if not message.is_empty() else "%d owned card designs · %d LAN wins" % [profile.owned.size(), profile.lan_wins], 15, UI.PAPER)
+	reward_status = UI.label(message if not message.is_empty() else "%d owned card designs · %d multiplayer wins" % [profile.owned.size(), profile.lan_wins], 15, UI.PAPER)
 	reward_status.size_flags_horizontal = SIZE_EXPAND_FILL
 	reward_row.add_child(reward_status)
 	pack_button = UI.button("", _open_pack)

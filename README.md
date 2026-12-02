@@ -1,12 +1,16 @@
 # Siege of Dereth
 
-Siege of Dereth is an Asheron's Call fan card battler built in Godot. Tap towns and landmarks for mana, send summons into 3D combat, and fit them with artifacts. Play the story campaign, practice with preset decks, or duel another player over LAN.
+Siege of Dereth is an Asheron's Call fan card battler built in Godot. Tap towns and landmarks for mana, send summons into 3D combat, and fit them with artifacts. Play the story campaign, practice with preset decks, or duel another player online or over LAN.
 
 ## Play on Windows
 
 Download the Windows ZIP from [Releases](https://github.com/derpymcgavn/siege-of-dereth/releases). Extract it and run `Play/Siege of Dereth.exe`, keeping its `.pck` beside it. If your system has trouble with the Vulkan renderer, use `Play/Play with Compatibility.cmd`.
 
 The Ice Tachi and Reed Masks build includes 565 cards, 42 preset decks, 24 story duels, and 11 battlefields. Try a complete 60-card list from **Deck builder → Preview presets**. Start the **Ice Tachi Quest** after Elysa, then face Bragara to earn the Reed Masks boosters. The downloadable card atlas opens offline in a browser.
+
+## Play online
+
+Run `Relay/Host Internet Duel.cmd` from the Windows ZIP. Choose **Host online** and **Copy invite**. Your opponent opens the same release, pastes the invite in **Multiplayer → Online**, and selects **Join online**. See [the relay guide](relay/README.md) for local testing or a permanent relay.
 
 ## Open the project
 

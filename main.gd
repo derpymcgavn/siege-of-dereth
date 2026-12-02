@@ -35,6 +35,9 @@ var reward_attempt := ""
 var pick := {}
 var last_revision := -1
 var host_address := "127.0.0.1"
+var online_mode := true
+var relay_address := OS.get_environment("SIEGE_RELAY").strip_edges()
+var invite_text := ""
 var solo_preset := "Gaerlan starter"
 var solo_trial := ""
 var port := Session.DEFAULT_PORT
@@ -206,11 +209,11 @@ func _solo(trial := "") -> void:
 func _session_updated() -> void:
 	var player_view: Dictionary = session.view
 	var match_key: String = player_view.get("match_id", "")
-	var is_lan: bool = session.mode in ["host", "guest"]
+	var is_multiplayer: bool = session.mode in ["host", "guest"]
 	if not match_key.is_empty() and match_key != reward_attempt and player_view.winner == session.local_seat:
-		if is_lan or not session.story_opponent.is_empty():
+		if is_multiplayer or not session.story_opponent.is_empty():
 			reward_attempt = match_key
-			reward_message = store.collection.reward(match_key, session.story_opponent, is_lan)
+			reward_message = store.collection.reward(match_key, session.story_opponent, is_multiplayer, not session.relay_url.is_empty())
 	var revision: int = player_view.get("revision", -1)
 	if revision != last_revision:
 		pick.clear()
@@ -302,12 +305,87 @@ func _lobby() -> void:
 	var start := UI.button("Play practice", _solo, "icon-solo")
 	start.name = "PlaySolo"
 	start.custom_minimum_size.y = 46
-	start.tooltip_text = "Practice against any preset. Earn cards from story and LAN victories."
+	start.tooltip_text = "Practice against any preset. Earn cards from story and multiplayer victories."
 	start.theme_type_variation = &"PrimaryButton"
 	start.disabled = not deck_valid
 	options.add_child(start)
 	UI.separator(options)
-	options.add_child(UI.label("Multiplayer", 23, UI.PAPER, true))
+	var modes := UI.row(options, 10)
+	var multiplayer_title := UI.label("Multiplayer", 23, UI.PAPER, true)
+	multiplayer_title.size_flags_horizontal = SIZE_EXPAND_FILL
+	modes.add_child(multiplayer_title)
+	var connection_mode := OptionButton.new()
+	connection_mode.name = "MultiplayerMode"
+	connection_mode.add_item("Online")
+	connection_mode.add_item("LAN")
+	connection_mode.select(0 if online_mode else 1)
+	connection_mode.disabled = session.mode != "idle"
+	connection_mode.item_selected.connect(func(index: int) -> void:
+		online_mode = index == 0
+		_render_screen.call_deferred()
+	)
+	modes.add_child(connection_mode)
+	if online_mode:
+		_online_controls(options, deck_valid)
+	else:
+		_lan_controls(options, deck_valid)
+	if session.mode in ["host", "guest"]:
+		options.add_child(UI.button("Cancel connection", func() -> void: session.leave("Connection closed.")))
+	desk_status = UI.label(session.message if deck_valid else "Finish a %d-card deck to start a duel." % Catalog.DECK_SIZE, 16, UI.GOLD)
+	desk_status.name = "LobbyStatus"
+	desk_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	options.add_child(desk_status)
+
+	var field_notes := UI.panel(columns, 10)
+	field_notes.get_parent().size_flags_stretch_ratio = 1.14
+	field_notes.add_child(UI.label("Dereth", 25, UI.PAPER, true))
+	var map := UI.picture(UI.art("world-map"), 300, false)
+	map.size_flags_vertical = SIZE_EXPAND_FILL
+	map.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	field_notes.add_child(map)
+
+func _online_controls(options: VBoxContainer, deck_valid: bool) -> void:
+	var busy: bool = session.mode != "idle"
+	var address := LineEdit.new()
+	address.name = "RelayAddress"
+	address.placeholder_text = "Relay URL (wss://…/duel)"
+	address.text = relay_address
+	address.editable = not busy
+	address.max_length = 300
+	address.text_changed.connect(func(value: String) -> void: relay_address = value)
+	options.add_child(address)
+	var invite_field := LineEdit.new()
+	invite_field.name = "OnlineInvite"
+	invite_field.placeholder_text = "Paste invite or enter room code"
+	invite_field.text = invite_text
+	invite_field.editable = not busy
+	invite_field.max_length = 320
+	invite_field.text_changed.connect(func(value: String) -> void: invite_text = value)
+	options.add_child(invite_field)
+	var buttons := UI.row(options, 8)
+	var host_button := UI.button("Host online", func() -> void:
+		reward_message = ""
+		session.host_online(store.current(), relay_address, battlefield)
+	, "icon-peer")
+	host_button.name = "HostOnline"
+	var join_button := UI.button("Join online", func() -> void:
+		reward_message = ""
+		session.join_online(store.current(), relay_address, invite_text)
+	, "icon-peer")
+	join_button.name = "JoinOnline"
+	for button: Button in [host_button, join_button]:
+		button.size_flags_horizontal = SIZE_EXPAND_FILL
+		button.disabled = not deck_valid or busy
+		buttons.add_child(button)
+	if not session.invite.is_empty():
+		var copy := UI.button("Copy invite", func() -> void:
+			DisplayServer.clipboard_set(session.invite)
+			desk_status.text = "Invite copied. Send it to your opponent."
+		)
+		copy.name = "CopyOnlineInvite"
+		options.add_child(copy)
+
+func _lan_controls(options: VBoxContainer, deck_valid: bool) -> void:
 	var connection_fields := UI.row(options, 10)
 	var host_field := VBoxContainer.new()
 	host_field.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -351,21 +429,6 @@ func _lobby() -> void:
 		button.size_flags_horizontal = SIZE_EXPAND_FILL
 		button.disabled = not deck_valid or session.mode in ["host", "guest"]
 		buttons.add_child(button)
-	if session.mode in ["host", "guest"]:
-		buttons.add_child(UI.button("Cancel", func() -> void: session.leave("Connection closed.")))
-	desk_status = UI.label(session.message if deck_valid else "Finish a %d-card deck to start a duel." % Catalog.DECK_SIZE, 16, UI.GOLD)
-	desk_status.name = "LobbyStatus"
-	desk_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	options.add_child(desk_status)
-
-	var field_notes := UI.panel(columns, 10)
-	field_notes.get_parent().size_flags_stretch_ratio = 1.14
-	field_notes.add_child(UI.label("Dereth", 25, UI.PAPER, true))
-	var map := UI.picture(UI.art("world-map"), 300, false)
-	map.size_flags_vertical = SIZE_EXPAND_FILL
-	map.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	field_notes.add_child(map)
-
 func _duel() -> void:
 	var snapshot: Dictionary = session.view
 	var own_seat: int = session.local_seat

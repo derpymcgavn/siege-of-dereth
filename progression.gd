@@ -137,18 +137,18 @@ func available(index: int) -> bool:
 	var required := prerequisite(index)
 	return required.is_empty() or required in cleared
 
-func reward(match_id: String, chapter_key: String, is_lan: bool) -> String:
+func reward(match_id: String, chapter_key: String, is_multiplayer: bool, is_online := false) -> String:
 	if match_id.is_empty() or match_id in rewarded: return ""
 	var entry := chapter(chapter_key)
-	if not is_lan and (entry.is_empty() or not available(CHAPTERS.find(entry))): return ""
+	if not is_multiplayer and (entry.is_empty() or not available(CHAPTERS.find(entry))): return ""
 	var previous := _profile().duplicate(true)
 	rewarded.append(match_id)
 	if rewarded.size() > 256: rewarded.pop_front()
 	var message: String
-	if is_lan:
+	if is_multiplayer:
 		lan_wins += 1
 		packs.append("")
-		message = "LAN victory earned 1 booster pack."
+		message = "Online victory earned 1 booster pack." if is_online else "LAN victory earned 1 booster pack."
 	elif chapter_key in cleared:
 		packs.append(chapter_key)
 		message = "Story victory earned 1 booster pack."
@@ -159,7 +159,7 @@ func reward(match_id: String, chapter_key: String, is_lan: bool) -> String:
 		packs.append(chapter_key)
 		packs.append(chapter_key)
 		message = "First clear unlocked %s plus 2 booster packs." % " and ".join(loot.map(Catalog.card_name))
-	if not is_lan and chapter_key == GRAVE_RAT_UNLOCK and count("grave_rat") == 0:
+	if not is_multiplayer and chapter_key == GRAVE_RAT_UNLOCK and count("grave_rat") == 0:
 		owned.grave_rat = 1
 		message += " Grave Rat is now unlocked for any number of deck copies."
 	if _save(): return message

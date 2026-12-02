@@ -3,6 +3,7 @@ extends Node
 const Catalog := preload("res://catalog.gd")
 const GameRules := preload("res://match_rules.gd")
 const Battlefields := preload("res://battlefields.gd")
+const RelayClient := preload("res://relay_client.gd")
 const PROTOCOL := 22
 const DEFAULT_PORT := 27881
 signal updated
@@ -19,6 +20,9 @@ var join_deadline: Timer
 var battlefield := Battlefields.DEFAULT
 var story_opponent := ""
 var match_id := ""
+var relay: RelayClient
+var relay_url := ""
+var invite := ""
 
 func _ready() -> void:
 	multiplayer.connected_to_server.connect(_joined)
@@ -30,6 +34,11 @@ func _ready() -> void:
 	join_deadline.wait_time = 12.0
 	add_child(join_deadline)
 	join_deadline.timeout.connect(_join_timed_out)
+	relay = RelayClient.new()
+	add_child(relay)
+	relay.room_ready.connect(_relay_ready)
+	relay.received.connect(_relay_packet)
+	relay.ended.connect(leave)
 
 func solo(deck: Dictionary, opponent := {}, site := Battlefields.DEFAULT, chapter := "") -> void:
 	if not Catalog.valid_deck(deck):
@@ -82,6 +91,77 @@ func join(deck: Dictionary, address: String, port: int) -> void:
 	join_deadline.start()
 	_set_message("Connecting to %s:%d…" % [address, port])
 
+func host_online(deck: Dictionary, url: String, site := Battlefields.DEFAULT) -> void:
+	_open_relay(deck, url.strip_edges(), "", site)
+
+func join_online(deck: Dictionary, url: String, invite_text: String) -> void:
+	var code := invite_text.strip_edges()
+	var separator := code.rfind("#")
+	if separator >= 0:
+		url = code.left(separator)
+		code = code.substr(separator + 1)
+	code = RelayClient.clean_code(code)
+	if not RelayClient.valid_code(code):
+		_set_message("Enter the eight-character room code or paste a full invite.")
+		return
+	_open_relay(deck, url.strip_edges(), code, Battlefields.DEFAULT)
+
+func _open_relay(deck: Dictionary, url: String, code: String, site: String) -> void:
+	if not Catalog.valid_deck(deck): return
+	if not RelayClient.valid_url(url):
+		_set_message("Enter a relay URL starting with wss:// or paste a full invite.")
+		return
+	_stop()
+	var error := relay.connect_room(url, code)
+	if error != OK:
+		_set_message("Could not open the relay. " + error_string(error))
+		return
+	relay_url = url
+	mode = "host" if code.is_empty() else "guest"
+	local_seat = 0 if mode == "host" else 1
+	local_deck = _network_deck(deck)
+	battlefield = site if Battlefields.MAPS.has(site) else Battlefields.DEFAULT
+	join_deadline.start()
+	_set_message("Connecting to the online relay…")
+
+func _relay_ready(code: String) -> void:
+	if mode == "host":
+		join_deadline.stop()
+		var address := OS.get_environment("SIEGE_INVITE_RELAY").strip_edges()
+		if relay_url != OS.get_environment("SIEGE_RELAY").strip_edges() or not RelayClient.valid_url(address):
+			address = relay_url
+		invite = address + "#" + code
+		_set_message("Room %s is ready. Copy the invite to share it." % code)
+	else:
+		_send_relay({"type": "deck", "protocol": PROTOCOL, "deck": local_deck})
+
+func _relay_packet(packet: Dictionary) -> void:
+	var data: Variant = packet.get("data")
+	match packet.get("type"):
+		"deck":
+			if mode != "host" or game != null: return
+			var deck: Variant = packet.get("deck")
+			if packet.get("protocol") != PROTOCOL or not Catalog.valid_deck(deck):
+				_send_relay({"type": "message", "data": "The host could not accept this deck or game version."})
+				return
+			_start(local_deck, deck, false)
+		"action":
+			if mode != "host" or game == null or not data is Array or data.size() != 5: return
+			if data[0] is int and data[1] is String and data[2] is int and data[3] is String and data[4] is int:
+				_act(1, data[0], data[1], data[2], data[3], data[4])
+		"view":
+			if mode == "guest" and data is Dictionary and data.get("sides") is Array and data.sides.size() == 2:
+				_receive_view(data)
+		"message":
+			if mode == "guest" and data is String: _receive_message(data.left(180))
+
+func _send_relay(packet: Dictionary) -> void:
+	if not relay.send(packet): call_deferred("_relay_send_failed", generation)
+
+func _relay_send_failed(issued_generation: int) -> void:
+	if generation == issued_generation and not relay_url.is_empty():
+		leave("Could not send data through the relay.")
+
 func leave(text := "Left the duel.") -> void:
 	_stop()
 	_set_message(text)
@@ -90,7 +170,10 @@ func request(action: String, index := -1, zone := "none", lane := -1) -> void:
 	if view.is_empty():
 		return
 	if mode == "guest":
-		_receive_action.rpc_id(1, int(view.revision), action, index, zone, lane)
+		if not relay_url.is_empty():
+			_send_relay({"type": "action", "data": [int(view.revision), action, index, zone, lane]})
+		else:
+			_receive_action.rpc_id(1, int(view.revision), action, index, zone, lane)
 	elif mode == "host" or mode == "solo":
 		_act(0, int(view.revision), action, index, zone, lane)
 
@@ -140,7 +223,10 @@ func _act(seat: int, expected: int, action: String, index: int, zone: String, la
 		error = game.apply(seat, action, index, zone, lane)
 	if error != "":
 		if seat == 1:
-			_receive_message.rpc_id(guest_id, error)
+			if not relay_url.is_empty():
+				_send_relay({"type": "message", "data": error})
+			else:
+				_receive_message.rpc_id(guest_id, error)
 		else:
 			_set_message(error)
 		return
@@ -162,8 +248,11 @@ func _schedule_computer(issued_generation: int) -> void:
 
 func _publish() -> void:
 	view = _snapshot(0)
-	if mode == "host" and guest_id > 1:
-		_receive_view.rpc_id(guest_id, _snapshot(1))
+	if mode == "host":
+		if not relay_url.is_empty():
+			_send_relay({"type": "view", "data": _snapshot(1)})
+		elif guest_id > 1:
+			_receive_view.rpc_id(guest_id, _snapshot(1))
 	updated.emit()
 
 func _snapshot(seat: int) -> Dictionary:
@@ -181,7 +270,9 @@ func _connection_failed() -> void:
 		leave("Could not reach the host. Check the address and UDP port.")
 
 func _join_timed_out() -> void:
-	if mode == "guest" and view.is_empty():
+	if not relay_url.is_empty() and view.is_empty():
+		leave("The online relay or duel host did not respond.")
+	elif mode == "guest" and view.is_empty():
 		leave("The host did not respond. Check the address and UDP port.")
 
 func _server_left() -> void:
@@ -206,6 +297,9 @@ func _stop() -> void:
 	battlefield = Battlefields.DEFAULT
 	story_opponent = ""
 	match_id = ""
+	relay_url = ""
+	invite = ""
+	relay.disconnect_room()
 	var peer := multiplayer.multiplayer_peer
 	if peer != null:
 		multiplayer.multiplayer_peer = null

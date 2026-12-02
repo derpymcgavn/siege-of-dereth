@@ -21,6 +21,8 @@ func _run() -> void:
 	match args[0]:
 		"host": await network("host", int(args[1]))
 		"guest": await network("guest", int(args[1]))
+		"relay_host": await network("host", 0, args[1])
+		"relay_guest": await network("guest", 0, args[1])
 		"ui": await ui()
 		"legacy": _test_legacy_deck()
 		"arena": await arena_preview()
@@ -2515,7 +2517,7 @@ func arena_preview() -> void:
 	if tracing != null: tracing.release()
 	if not failed: print("PASS Obsidian Span: 49 DAT landblocks, river, native combat clips, melee charge, spell shockwave, camera and cleanup")
 
-func network(role: String, port: int) -> void:
+func network(role: String, port: int, relay_target := "") -> void:
 	var main := Main.instantiate()
 	root.add_child(main)
 	var connection: Node = main.session
@@ -2530,12 +2532,22 @@ func network(role: String, port: int) -> void:
 	main.store.collection.owned[home] = 1
 	main.battlefield = "tufa_menhir"
 	main.port = port
+	main.online_mode = not relay_target.is_empty()
+	if main.online_mode:
+		if role == "host":
+			main.relay_address = relay_target
+		else:
+			main.invite_text = relay_target
+			main.relay_address = ""
 	main._render_screen()
 	if role == "host":
-		main.find_child("HostDuel", true, false).pressed.emit()
-		print("HOST_READY ", port)
+		main.find_child("HostOnline" if main.online_mode else "HostDuel", true, false).pressed.emit()
+		if main.online_mode:
+			if not check(await until(func() -> bool: return not connection.invite.is_empty()), "relay assigned an invite: " + connection.message): return
+			check(main.find_child("CopyOnlineInvite", true, false) != null, "host can copy the invite")
+		print("HOST_READY ", connection.invite if main.online_mode else port)
 	else:
-		main.find_child("JoinDuel", true, false).pressed.emit()
+		main.find_child("JoinOnline" if main.online_mode else "JoinDuel", true, false).pressed.emit()
 	var joined := await until(func() -> bool: return not connection.view.is_empty())
 	if not check(joined, "%s joined: %s" % [role, connection.message]): return
 	var mine: int = connection.local_seat
@@ -2593,8 +2605,8 @@ func network(role: String, port: int) -> void:
 		check(connection.view.effect.kind == "countered" and connection.view.sides[1].health == 17, "host’s spell was countered")
 		connection.game.sides[0].health = 2
 		connection.request("end")
-		if not check(await until(func() -> bool: return connection.view.get("winner", -1) == 1), "guest won the LAN duel"): return
-		check(main.store.collection.lan_wins == 0 and main.store.collection.packs.is_empty(), "the LAN loss grants no reward")
+		if not check(await until(func() -> bool: return connection.view.get("winner", -1) == 1), "guest won the duel"): return
+		check(main.store.collection.lan_wins == 0 and main.store.collection.packs.is_empty(), "the loss grants no reward")
 		check(await until(func() -> bool: return connection.mode == "idle"), "disconnect returns host to lobby")
 	else:
 		check(connection.game == null, "only host owns rules state")
@@ -2650,8 +2662,8 @@ func network(role: String, port: int) -> void:
 		if not check(await until(func() -> bool: return connection.view.revision == 18), "host passed after the counter"): return
 		connection.request("attack", -1, "none", 1)
 		if not check(await until(func() -> bool: return connection.view.winner == 1), "guest sees the winning attack"): return
-		check(main.arena.defeated_seat == 0, "LAN win plays the defeat sequence on the losing champion")
-		check(main.store.collection.lan_wins == 1 and main.store.collection.packs == [""], "LAN win awards one booster to the winner")
+		check(main.arena.defeated_seat == 0, "a multiplayer win plays the defeat sequence on the losing champion")
+		check(main.store.collection.lan_wins == 1 and main.store.collection.packs == [""], "a multiplayer win awards one booster to the winner")
 		await create_timer(.25).timeout
 		connection.leave()
 	if not failed: print("PASS multiplayer " + role)

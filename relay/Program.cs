@@ -1,0 +1,210 @@
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Threading.Channels;
+
+var builder = WebApplication.CreateSlimBuilder(args);
+if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]) &&
+    string.IsNullOrWhiteSpace(builder.Configuration["http_ports"]) &&
+    string.IsNullOrWhiteSpace(builder.Configuration["https_ports"]))
+    builder.WebHost.UseUrls("http://127.0.0.1:8050");
+builder.WebHost.ConfigureKestrel(options =>
+{
+    options.AddServerHeader = false;
+    options.Limits.MaxConcurrentUpgradedConnections = 128;
+});
+
+var app = builder.Build();
+var rooms = new DuelRooms();
+app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
+app.MapGet("/health", () => Results.Ok(new { ready = true, relay = "siege-of-dereth", protocol = DuelRooms.Protocol }));
+app.MapGet("/duel", async context =>
+{
+    if (!context.WebSockets.IsWebSocketRequest)
+    {
+        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        return;
+    }
+    using var socket = await context.WebSockets.AcceptWebSocketAsync();
+    await rooms.Serve(socket, context.RequestAborted);
+});
+app.Run();
+
+internal sealed class DuelRooms
+{
+    internal const int Protocol = 1;
+    private const int MaxBytes = 65_536;
+    private const int MaxRooms = 48;
+    private const string Alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private readonly object gate = new();
+    private readonly Dictionary<string, Room> rooms = new(StringComparer.Ordinal);
+
+    private sealed class Room(string code, Player host)
+    {
+        internal string Code { get; } = code;
+        internal Player Host { get; } = host;
+        internal Player? Guest { get; set; }
+        internal Player? Opponent(Player player) => player == Host ? Guest : Host;
+    }
+
+    private sealed class Player(WebSocket socket, CancellationToken cancellation) : IDisposable
+    {
+        internal WebSocket Socket { get; } = socket;
+        internal CancellationTokenSource Stop { get; } = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        internal Channel<Packet> Outbox { get; } = Channel.CreateBounded<Packet>(
+            new BoundedChannelOptions(24) { SingleReader = true });
+        internal Room? Room { get; set; }
+
+        internal void Send(Packet packet)
+        {
+            if (!Outbox.Writer.TryWrite(packet)) Stop.Cancel();
+        }
+
+        public void Dispose() => Stop.Dispose();
+    }
+
+    private sealed record Packet(WebSocketMessageType Kind, byte[] Data);
+    private sealed record Command(
+        [property: JsonPropertyName("type")] string? Type,
+        [property: JsonPropertyName("code")] string? Code,
+        [property: JsonPropertyName("protocol")] int Protocol);
+
+    internal async Task Serve(WebSocket socket, CancellationToken cancellation)
+    {
+        using var player = new Player(socket, cancellation);
+        var writer = Write(player);
+        var buffer = new byte[MaxBytes];
+        long rateWindow = Environment.TickCount64;
+        int count = 0;
+        try
+        {
+            while (socket.State == WebSocketState.Open)
+            {
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(player.Stop.Token);
+                limit.CancelAfter(TimeSpan.FromSeconds(player.Room is null ? 10 : 75));
+                int size = 0;
+                WebSocketReceiveResult part;
+                do
+                {
+                    if (size == buffer.Length) return;
+                    part = await socket.ReceiveAsync(new ArraySegment<byte>(buffer, size, buffer.Length - size), limit.Token);
+                    if (part.MessageType == WebSocketMessageType.Close) return;
+                    size += part.Count;
+                } while (!part.EndOfMessage);
+
+                if (Environment.TickCount64 - rateWindow >= 1000)
+                {
+                    count = 0;
+                    rateWindow = Environment.TickCount64;
+                }
+                if (++count > 40) return;
+
+                if (part.MessageType == WebSocketMessageType.Text)
+                {
+                    if (size > 512) return;
+                    var command = JsonSerializer.Deserialize<Command>(buffer.AsSpan(0, size));
+                    if (command is null) return;
+                    lock (gate) Handle(player, command);
+                }
+                else if (size > 0)
+                {
+                    lock (gate)
+                        player.Room?.Opponent(player)?.Send(new Packet(WebSocketMessageType.Binary, buffer[..size]));
+                }
+            }
+        }
+        catch (Exception error) when (error is WebSocketException or OperationCanceledException or JsonException) { }
+        finally
+        {
+            lock (gate) Leave(player);
+            player.Outbox.Writer.TryComplete();
+            player.Stop.Cancel();
+            await writer;
+            if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+            {
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                try { await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "Connection ended", limit.Token); }
+                catch (Exception error) when (error is WebSocketException or OperationCanceledException) { }
+            }
+        }
+    }
+
+    private static async Task Write(Player player)
+    {
+        try
+        {
+            await foreach (var packet in player.Outbox.Reader.ReadAllAsync(player.Stop.Token))
+                await player.Socket.SendAsync(packet.Data.AsMemory(), packet.Kind, true, player.Stop.Token);
+        }
+        catch (Exception error) when (error is WebSocketException or OperationCanceledException)
+        {
+            player.Stop.Cancel();
+        }
+    }
+
+    private void Handle(Player player, Command command)
+    {
+        if (player.Room is not null)
+        {
+            if (command.Type == "ping") Send(player, new { type = "pong" });
+            return;
+        }
+        if (command.Protocol != Protocol)
+        {
+            Send(player, new { type = "error", message = "This relay needs a compatible game version." });
+            return;
+        }
+        if (command.Type == "host")
+        {
+            if (rooms.Count >= MaxRooms)
+            {
+                Send(player, new { type = "error", message = "The relay is full. Try again shortly." });
+                return;
+            }
+            string code;
+            do
+            {
+                code = string.Create(8, Alphabet, (chars, alphabet) =>
+                {
+                    for (var i = 0; i < chars.Length; ++i)
+                        chars[i] = alphabet[RandomNumberGenerator.GetInt32(alphabet.Length)];
+                });
+            } while (rooms.ContainsKey(code));
+            var room = new Room(code, player);
+            rooms.Add(code, room);
+            player.Room = room;
+            Send(player, new { type = "room", code });
+        }
+        else if (command.Type == "join")
+        {
+            string code = (command.Code ?? "").Trim().ToUpperInvariant();
+            if (!rooms.TryGetValue(code, out var room))
+            {
+                Send(player, new { type = "error", message = "This invite expired or the room was not found." });
+                return;
+            }
+            if (room.Guest is not null)
+            {
+                Send(player, new { type = "error", message = "This duel already has two players." });
+                return;
+            }
+            room.Guest = player;
+            player.Room = room;
+            Send(player, new { type = "room", code });
+        }
+    }
+
+    private void Leave(Player player)
+    {
+        if (player.Room is not { } room) return;
+        rooms.Remove(room.Code);
+        player.Room = null;
+        if (room.Opponent(player) is not { } opponent) return;
+        opponent.Room = null;
+        Send(opponent, new { type = "closed", message = "The other player left the online duel." });
+    }
+
+    private static void Send<T>(Player player, T message) =>
+        player.Send(new Packet(WebSocketMessageType.Text, JsonSerializer.SerializeToUtf8Bytes(message)));
+}

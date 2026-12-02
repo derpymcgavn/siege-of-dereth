@@ -2,6 +2,8 @@
 .import/
 /build/
 /exports/
+/relay/bin/
+/relay/obj/
 *.dat
 *.exe
 *.pck

@@ -24,7 +24,7 @@ STORY AND BOOSTERS
 Start with the basic 60-card Elysa deck. Open Story & boosters to challenge
 24 opponents with their own decks and DAT appearances. Win a chapter to
 unlock the next challenger. A first win grants the signature card and two
-booster packs. Replays and LAN wins earn one pack. Open packs in Story &
+booster packs. Replays and multiplayer wins earn one pack. Open packs in Story &
 boosters to add five cards per pack. Practice duels are for trying matchups.
 Collections, story progress, and earned packs are saved on this device.
 Older saved decks keep the card copies they need to remain playable.
@@ -115,12 +115,16 @@ decks stay available as drafts, and you can fill them to 60 or load a preset.
 The active deck is used for solo play, hosting and joining.
 
 MULTIPLAYER
-On one computer choose Host duel. On the other choose Join duel, using
-the host computer's LAN address and the same port shown by the host.
+For internet play, open Relay/Host Internet Duel.cmd from the Windows ZIP.
+Choose Host online, then Copy invite. Your opponent pastes the invite into
+Multiplayer > Online and chooses Join online. The temporary relay stays
+online until the host game closes. To use your own public relay, enter its
+wss:// address. See Relay/README.md for dedicated hosting.
+
+For local play, switch Multiplayer to LAN. Choose Host duel, then use Join
+duel on the other computer with the host's LAN address and port.
 The default is UDP 27881. To test two copies on one computer, use 127.0.0.1.
 Players can use either graphics mode. Both players need the same release.
-To connect over the internet, the host needs a directly reachable UDP port.
-There is no account service, relay or public matchmaking in this prototype.
 The host validates all moves and sends each client a private hand and the
 public board. A disconnect ends the match and returns the other player to
 the duel menu.
