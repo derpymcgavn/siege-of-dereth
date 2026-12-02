@@ -57,6 +57,20 @@ if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $asset[0].diges
     throw 'The relay download differed from its published SHA-256.'
 }
 Expand-Archive -LiteralPath $zip -DestinationPath $stage
+if ($Browser) {
+    foreach ($name in 'index.pck','index.wasm') {
+        $target = Join-Path $stage "wwwroot/play/$name"
+        if (Test-Path -LiteralPath $target -PathType Leaf) { continue }
+        $source = [IO.File]::OpenRead("$target.gz")
+        try {
+            $gzip = [IO.Compression.GZipStream]::new($source, [IO.Compression.CompressionMode]::Decompress)
+            try {
+                $raw = [IO.File]::Create($target)
+                try { $gzip.CopyTo($raw) } finally { $raw.Dispose() }
+            } finally { $gzip.Dispose() }
+        } finally { $source.Dispose() }
+    }
+}
 $relay = Join-Path $stage 'SiegeRelay.exe'
 $required = @('SiegeRelay.exe','wwwroot/index.html','wwwroot/atlas.html')
 if ($Browser) { $required += @('wwwroot/play/index.html','wwwroot/play/index.pck','wwwroot/play/index.wasm','wwwroot/play/native-art.js','wwwroot/play/native-art.pck') }
