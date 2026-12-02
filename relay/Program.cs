@@ -13,10 +13,14 @@ builder.WebHost.ConfigureKestrel(options =>
 {
     options.AddServerHeader = false;
     options.Limits.MaxConcurrentUpgradedConnections = 128;
+    options.Limits.MaxRequestBodySize = 4096;
 });
+Portal.Configure(builder);
 
 var app = builder.Build();
-var rooms = new DuelRooms();
+var accounts = new Accounts(builder.Configuration["siege_data"] ?? Path.Combine(AppContext.BaseDirectory, "data"));
+var rooms = new DuelRooms(accounts, app.Logger);
+Portal.Map(app, accounts, rooms);
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
 app.MapGet("/health", () => Results.Ok(new { ready = true, relay = "siege-of-dereth", protocol = DuelRooms.Protocol }));
 app.MapGet("/duel", async context =>
@@ -31,7 +35,7 @@ app.MapGet("/duel", async context =>
 });
 app.Run();
 
-internal sealed class DuelRooms
+internal sealed class DuelRooms(Accounts accounts, ILogger logger)
 {
     internal const int Protocol = 1;
     private const int MaxBytes = 65_536;
@@ -40,11 +44,14 @@ internal sealed class DuelRooms
     private readonly object gate = new();
     private readonly Dictionary<string, Room> rooms = new(StringComparer.Ordinal);
 
-    private sealed class Room(string code, Player host)
+    private sealed class Room(string code, Player host, bool listed, string battlefield)
     {
         internal string Code { get; } = code;
         internal Player Host { get; } = host;
         internal Player? Guest { get; set; }
+        internal bool Listed { get; } = listed;
+        internal string Battlefield { get; } = battlefield;
+        internal bool Recorded { get; set; }
         internal Player? Opponent(Player player) => player == Host ? Guest : Host;
     }
 
@@ -55,6 +62,8 @@ internal sealed class DuelRooms
         internal Channel<Packet> Outbox { get; } = Channel.CreateBounded<Packet>(
             new BoundedChannelOptions(24) { SingleReader = true });
         internal Room? Room { get; set; }
+        internal string? Username { get; set; }
+        internal int? ReportedWinner { get; set; }
 
         internal void Send(Packet packet)
         {
@@ -68,7 +77,18 @@ internal sealed class DuelRooms
     private sealed record Command(
         [property: JsonPropertyName("type")] string? Type,
         [property: JsonPropertyName("code")] string? Code,
-        [property: JsonPropertyName("protocol")] int Protocol);
+        [property: JsonPropertyName("protocol")] int Protocol,
+        [property: JsonPropertyName("token")] string? Token,
+        [property: JsonPropertyName("listed")] bool Listed,
+        [property: JsonPropertyName("battlefield")] string? Battlefield,
+        [property: JsonPropertyName("winner")] int? Winner);
+
+    internal object List()
+    {
+        lock (gate)
+            return rooms.Values.Where(room => room.Listed && room.Guest is null)
+                .Select(room => new { room.Code, host = room.Host.Username ?? "Guest", room.Battlefield }).ToArray();
+    }
 
     internal async Task Serve(WebSocket socket, CancellationToken cancellation)
     {
@@ -148,11 +168,19 @@ internal sealed class DuelRooms
         if (player.Room is not null)
         {
             if (command.Type == "ping") Send(player, new { type = "pong" });
+            if (command.Type == "result" && command.Winner is 0 or 1)
+                RecordResult(player.Room, player, command.Winner.Value);
             return;
         }
         if (command.Protocol != Protocol)
         {
             Send(player, new { type = "error", message = "This relay needs a compatible game version." });
+            return;
+        }
+        player.Username = accounts.Identify(command.Token);
+        if (!string.IsNullOrEmpty(command.Token) && player.Username is null)
+        {
+            Send(player, new { type = "error", message = "Your sign-in expired. Sign in again or play as a guest." });
             return;
         }
         if (command.Type == "host")
@@ -171,7 +199,9 @@ internal sealed class DuelRooms
                         chars[i] = alphabet[RandomNumberGenerator.GetInt32(alphabet.Length)];
                 });
             } while (rooms.ContainsKey(code));
-            var room = new Room(code, player);
+            var field = command.Battlefield is { Length: > 0 and <= 40 } name &&
+                name.All(letter => char.IsAsciiLetterLower(letter) || letter == '_') ? name : "obsidian_span";
+            var room = new Room(code, player, command.Listed, field);
             rooms.Add(code, room);
             player.Room = room;
             Send(player, new { type = "room", code });
@@ -193,6 +223,22 @@ internal sealed class DuelRooms
             player.Room = room;
             Send(player, new { type = "room", code });
         }
+    }
+
+    private void RecordResult(Room room, Player player, int winner)
+    {
+        if (room.Recorded || player.ReportedWinner is not null ||
+            room.Host.Username is not { } host || room.Guest?.Username is not { } guest ||
+            string.Equals(host, guest, StringComparison.OrdinalIgnoreCase)) return;
+        player.ReportedWinner = winner;
+        if (room.Host.ReportedWinner != winner || room.Guest.ReportedWinner != winner) return;
+        try
+        {
+            accounts.Record(winner == 0 ? host : guest, winner == 0 ? guest : host);
+            room.Recorded = true;
+        }
+        catch (IOException error) { logger.LogError(error, "A result could not be saved."); }
+        catch (UnauthorizedAccessException error) { logger.LogError(error, "The scoreboard folder is not writable."); }
     }
 
     private void Leave(Player player)

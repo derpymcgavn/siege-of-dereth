@@ -41,7 +41,8 @@ void fragment() {
 		float stars = pow(max(0.0, sin((p.x + p.y * .7) * 69.0 + clock * .8) * sin(p.y * 83.0 - clock * 1.3)), 24.0);
 		stage += accent * stars * glow * .38;
 		if (live || portrait_cutout) {
-			vec4 model = live ? texture(live_model, p) : texture(artwork, p);
+			vec2 relief = animated ? vec2(sin(clock * .91), cos(clock * .72)) * vec2(.015, .009) : vec2(0.0);
+			vec4 model = live ? texture(live_model, p) : texture(artwork, p + relief);
 			stage = stage * (1.0 - model.a) + model.rgb;
 		} else if (miniature_art) {
 			vec2 icon_uv = (p - vec2(.5, .5 + sin(clock * 1.8) * .019)) * vec2(2.12, 1.62) + .5;
@@ -57,6 +58,8 @@ void fragment() {
 			vec3 portrait = texture(artwork, crop).rgb;
 			stage = portrait * (1.04 - smoothstep(.34, .76, length(q)) * .27) + accent * .036 * glow;
 		}
+		float lip = min(min(p.x, 1.0 - p.x), min(p.y, 1.0 - p.y));
+		stage *= mix(.61 + p.y * .19, 1.0, smoothstep(.002, .067, lip));
 		color = mix(color, stage, matte);
 	}
 	if (animated) {

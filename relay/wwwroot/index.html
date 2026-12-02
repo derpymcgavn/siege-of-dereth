@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Siege of Dereth duels, player standings, and the card atlas.">
+  <title>Siege of Dereth</title>
+  <link rel="stylesheet" href="/site.css">
+  <script src="/site.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <nav aria-label="Main navigation">
+      <a class="brand" href="/">Siege of Dereth</a>
+      <div class="links">
+        <a href="#scoreboard">Scoreboard</a>
+        <a href="/atlas">Card Atlas</a>
+        <a class="button" href="https://github.com/derpymcgavn/siege-of-dereth/releases/latest">Download game</a>
+      </div>
+    </nav>
+  </header>
+  <main>
+    <section class="hero">
+      <div>
+        <h1>Siege of Dereth</h1>
+        <p>Challenge a friend, climb the scoreboard, and browse the cards of Dereth.</p>
+        <a class="button primary" href="/atlas">Open Card Atlas</a>
+      </div>
+      <img src="/card-back.png" alt="">
+    </section>
+    <div class="panels">
+      <section class="panel" id="scoreboard" aria-labelledby="score-title">
+        <div class="panel-head"><h2 id="score-title">Scoreboard</h2><button id="refresh" type="button">Refresh</button></div>
+        <p>Wins and losses count once both signed-in players confirm the result.</p>
+        <p id="score-status" role="status">Loading standings…</p>
+        <table id="scores" hidden>
+          <thead><tr><th scope="col">Rank</th><th scope="col">Player</th><th scope="col">Wins</th><th scope="col">Losses</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </section>
+      <section class="panel account" aria-labelledby="account-title">
+        <h2 id="account-title">Player account</h2>
+        <p>Use the same account in the game to record your online duels.</p>
+        <form id="credentials">
+          <label for="username">Username</label>
+          <input id="username" name="username" minlength="3" maxlength="20" required autocomplete="username" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{2,19}">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" minlength="12" maxlength="128" required autocomplete="current-password" aria-describedby="password-help">
+          <small id="password-help">At least 12 characters.</small>
+          <div class="actions">
+            <button class="primary" type="submit" value="login">Sign in</button>
+            <button type="submit" value="register">Create account</button>
+          </div>
+        </form>
+        <button id="sign-out" type="button" hidden>Sign out</button>
+        <p id="account-status" role="status"></p>
+      </section>
+    </div>
+  </main>
+  <footer>Siege of Dereth · An Asheron’s Call fan project</footer>
+</body>
+</html>

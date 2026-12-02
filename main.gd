@@ -16,6 +16,8 @@ const GraphicsMenu := preload("res://graphics_menu.gd")
 const Battlefields := preload("res://battlefields.gd")
 const Progression := preload("res://progression.gd")
 const StoryScreen := preload("res://story_screen.gd")
+const OnlineLobby := preload("res://online_lobby.gd")
+const BootUpdate := preload("res://boot_update.gd")
 const TABLE_SHADER := preload("res://battle_table.gdshader")
 const TABLE_EDGE := Color("#685842")
 const TABLE_INK := Color("#20221f")
@@ -36,8 +38,10 @@ var pick := {}
 var last_revision := -1
 var host_address := "127.0.0.1"
 var online_mode := true
-var relay_address := OS.get_environment("SIEGE_RELAY").strip_edges()
+var relay_address := Session.default_relay()
 var invite_text := ""
+var list_room := false
+var online_lobby: OnlineLobby
 var solo_preset := "Gaerlan starter"
 var solo_trial := ""
 var port := Session.DEFAULT_PORT
@@ -125,6 +129,22 @@ func _ready() -> void:
 	session.name = "Session"
 	add_child(session)
 	session.updated.connect(_session_updated)
+	online_lobby = OnlineLobby.new()
+	add_child(online_lobby)
+	var updater := BootUpdate.new()
+	add_child(updater)
+	updater.check.call_deferred()
+	online_lobby.account_changed.connect(func(_username: String, token: String) -> void:
+		session.account_token = token
+		_render_screen()
+	)
+	online_lobby.room_chosen.connect(func(code: String) -> void:
+		if session.mode != "idle" or not store.can_play(store.current()): return
+		relay_address = Session.OFFICIAL_RELAY
+		invite_text = code
+		reward_message = ""
+		session.join_online(store.current(), relay_address, code)
+	)
 	_render_screen()
 
 func _open_graphics() -> void:
@@ -346,26 +366,33 @@ func _lobby() -> void:
 
 func _online_controls(options: VBoxContainer, deck_valid: bool) -> void:
 	var busy: bool = session.mode != "idle"
-	var address := LineEdit.new()
-	address.name = "RelayAddress"
-	address.placeholder_text = "Relay URL (wss://…/duel)"
-	address.text = relay_address
-	address.editable = not busy
-	address.max_length = 300
-	address.text_changed.connect(func(value: String) -> void: relay_address = value)
-	options.add_child(address)
 	var invite_field := LineEdit.new()
 	invite_field.name = "OnlineInvite"
-	invite_field.placeholder_text = "Paste invite or enter room code"
+	invite_field.placeholder_text = "Friend code or full invite"
 	invite_field.text = invite_text
 	invite_field.editable = not busy
 	invite_field.max_length = 320
 	invite_field.text_changed.connect(func(value: String) -> void: invite_text = value)
 	options.add_child(invite_field)
+	var services := UI.row(options, 6)
+	var public_room := CheckBox.new()
+	public_room.text = "List room publicly"
+	public_room.button_pressed = list_room
+	public_room.disabled = busy
+	public_room.toggled.connect(func(value: bool) -> void: list_room = value)
+	services.add_child(public_room)
+	var browse := UI.button("Browse games", online_lobby.browse)
+	browse.disabled = busy or not deck_valid
+	services.add_child(browse)
+	var signed_in := not online_lobby.username.is_empty()
+	var account := UI.button("Sign out" if signed_in else "Sign in", online_lobby.sign_out if signed_in else online_lobby.sign_in)
+	account.disabled = busy
+	if signed_in: account.tooltip_text = "Signed in as " + online_lobby.username
+	services.add_child(account)
 	var buttons := UI.row(options, 8)
 	var host_button := UI.button("Host online", func() -> void:
 		reward_message = ""
-		session.host_online(store.current(), relay_address, battlefield)
+		session.host_online(store.current(), relay_address, battlefield, list_room)
 	, "icon-peer")
 	host_button.name = "HostOnline"
 	var join_button := UI.button("Join online", func() -> void:
@@ -378,12 +405,19 @@ func _online_controls(options: VBoxContainer, deck_valid: bool) -> void:
 		button.disabled = not deck_valid or busy
 		buttons.add_child(button)
 	if not session.invite.is_empty():
+		var share := UI.row(options, 8)
 		var copy := UI.button("Copy invite", func() -> void:
 			DisplayServer.clipboard_set(session.invite)
 			desk_status.text = "Invite copied. Send it to your opponent."
 		)
 		copy.name = "CopyOnlineInvite"
-		options.add_child(copy)
+		share.add_child(copy)
+		if session.invite.begins_with(Session.OFFICIAL_RELAY + "#"):
+			var code: String = session.invite.get_slice("#", 1)
+			share.add_child(UI.button("Copy code", func() -> void:
+				DisplayServer.clipboard_set(code)
+				desk_status.text = "Friend code copied."
+			))
 
 func _lan_controls(options: VBoxContainer, deck_valid: bool) -> void:
 	var connection_fields := UI.row(options, 10)

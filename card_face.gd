@@ -17,6 +17,7 @@ var frame_id: String
 var detailed := false
 var art_material: ShaderMaterial
 var pieces: Array[Dictionary] = []
+var tabletop_depth := false
 
 static func frame_for(card: String) -> String:
 	var data: Array = Catalog.CARDS[card]
@@ -37,6 +38,7 @@ static func frame_for(card: String) -> String:
 func configure(card: String, full := false, tabletop := false) -> void:
 	key = card
 	detailed = full
+	tabletop_depth = tabletop
 	frame_id = frame_for(key)
 	mouse_filter = MOUSE_FILTER_IGNORE
 	clip_contents = true
@@ -119,6 +121,20 @@ func configure(card: String, full := false, tabletop := false) -> void:
 	_place(cost, Rect2(.747, .15, .105, .065), .078, amount)
 	resized.connect(_size_labels)
 	_size_labels()
+
+func _draw() -> void:
+	if not tabletop_depth: return
+	draw_style_box(_edge(Color("#100e0ac8"), Vector2(0, 2.8)), Rect2(Vector2(1.9, 2.6), size))
+	draw_style_box(_edge(Color("#403223"), Vector2.ZERO), Rect2(Vector2(1.05, 1.8), size))
+
+func _edge(color: Color, shadow: Vector2) -> StyleBoxFlat:
+	var edge := StyleBoxFlat.new()
+	edge.bg_color = color
+	edge.set_corner_radius_all(maxi(2, int(size.x * .055)))
+	edge.shadow_color = Color("#00000080")
+	edge.shadow_offset = shadow
+	edge.shadow_size = 2 if shadow != Vector2.ZERO else 0
+	return edge
 
 func set_animated(active: bool) -> void:
 	art_material.set_shader_parameter("animated", active)

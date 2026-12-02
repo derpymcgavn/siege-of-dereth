@@ -1,7 +1,8 @@
 FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
 WORKDIR /src
-COPY SiegeRelay.csproj Program.cs ./
-RUN dotnet publish -c Release -o /app
+COPY relay/ ./relay/
+COPY assets/siege-card-back.png ./assets/siege-card-back.png
+RUN dotnet publish relay/SiegeRelay.csproj -c Release -o /app
 
 FROM mcr.microsoft.com/dotnet/aspnet:8.0
 WORKDIR /app

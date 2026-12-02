@@ -1,0 +1,101 @@
+[CmdletBinding()]
+param(
+    [string]$HostDirectory = 'C:\Siege-Relay',
+    [string]$CaddyDirectory = 'C:\GGPrix-HTTPS-win-x64'
+)
+
+$ErrorActionPreference = 'Stop'
+$repo = 'derpymcgavn/siege-of-dereth'
+$tag = 'v0.3.0'
+$taskName = 'Siege of Dereth Relay'
+$caddy = Join-Path $CaddyDirectory 'caddy.exe'
+$config = Join-Path $CaddyDirectory 'Caddyfile'
+$oldPaths = '@relay path /health /duel'
+$newPaths = '@relay path / /health /duel /atlas /site.css /site.js /card-back.png /api/*'
+$id = [Guid]::NewGuid().ToString('N')
+$candidate = Join-Path $CaddyDirectory "Caddyfile.portal.pending-$id"
+$backup = Join-Path $CaddyDirectory "Caddyfile.before-portal-$id"
+$stage = Join-Path $HostDirectory "$tag-$id"
+$data = Join-Path $HostDirectory 'data'
+$assetName = "Siege-of-Dereth-$tag-Relay-Windows-x64.zip"
+$assetUrl = "https://github.com/$repo/releases/download/$tag/$assetName"
+
+$task = Get-ScheduledTask -TaskName $taskName
+if ($task.Principal.UserId -notin @('LOCALSERVICE','LOCAL SERVICE','NT AUTHORITY\LOCAL SERVICE','S-1-5-19')) {
+    throw 'Review the existing relay task account before migrating it.'
+}
+$previousAction = @($task.Actions)
+if ($previousAction.Count -ne 1 -or [IO.Path]::GetFileName($previousAction[0].Execute) -ne 'SiegeRelay.exe') {
+    throw 'The existing scheduled task does not run the Siege relay.'
+}
+$current = [IO.File]::ReadAllText($config)
+$originalHash = (Get-FileHash -LiteralPath $config -Algorithm SHA256).Hash
+$site = [regex]::Matches($current, '(?ms)^siege\.derptide\.net\s*\{.*?^\}')
+if ($site.Count -ne 1) { throw 'Expected one existing Siege Caddy site block.' }
+$updatedConfig = $current
+if ($site[0].Value.Contains($oldPaths)) {
+    $updatedConfig = $current.Remove($site[0].Index, $site[0].Length).Insert($site[0].Index, $site[0].Value.Replace($oldPaths, $newPaths))
+} elseif (-not $site[0].Value.Contains($newPaths)) { throw 'Review the custom Siege Caddy routes before upgrading.' }
+[IO.File]::WriteAllText($candidate, $updatedConfig)
+& $caddy validate --config $candidate --adapter caddyfile
+if ($LASTEXITCODE) { throw 'The candidate Caddyfile did not validate.' }
+
+$release = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/tags/$tag" -UseBasicParsing
+$asset = @($release.assets | Where-Object name -eq $assetName)
+if ($release.draft -or $asset.Count -ne 1 -or $asset[0].browser_download_url -ne $assetUrl -or
+    $asset[0].digest -notmatch '^sha256:[0-9a-f]{64}$') { throw 'The published relay asset could not be verified.' }
+$zip = Join-Path ([IO.Path]::GetTempPath()) "siege-portal-$id.zip"
+Invoke-WebRequest $assetUrl -UseBasicParsing -OutFile $zip
+if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $asset[0].digest.Substring(7)) {
+    throw 'The relay download differed from its published SHA-256.'
+}
+Expand-Archive -LiteralPath $zip -DestinationPath $stage
+$relay = Join-Path $stage 'SiegeRelay.exe'
+foreach ($relative in 'SiegeRelay.exe','wwwroot/index.html','wwwroot/atlas.html') {
+    if (-not (Test-Path -LiteralPath (Join-Path $stage $relative) -PathType Leaf)) { throw "Missing deployment file $relative" }
+}
+New-Item -ItemType Directory -Path $data -Force | Out-Null
+$data = (Resolve-Path -LiteralPath $data).Path
+if ((Split-Path -Parent $data) -ne (Resolve-Path -LiteralPath $HostDirectory).Path -or
+    (Get-Item -LiteralPath $data -Force).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { throw 'Invalid account data directory.' }
+& icacls.exe $data /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M'
+if ($LASTEXITCODE) { throw 'Could not protect the account data directory.' }
+$action = New-ScheduledTaskAction -Execute $relay -WorkingDirectory $stage -Argument ('--urls http://127.0.0.1:8050 --siege_data "{0}"' -f $data)
+$changedTask = $false
+$changedConfig = $false
+try {
+    if ((Get-FileHash -LiteralPath $config -Algorithm SHA256).Hash -cne $originalHash) {
+        throw 'The Caddyfile changed during staging.'
+    }
+    Stop-ScheduledTask -TaskName $taskName
+    $changedTask = $true
+    Set-ScheduledTask -TaskName $taskName -Action $action | Out-Null
+    Start-ScheduledTask -TaskName $taskName
+    $started = $false
+    for ($attempt = 0; $attempt -lt 25; $attempt++) {
+        try {
+            $health = Invoke-WebRequest 'http://127.0.0.1:8050/api/scoreboard' -UseBasicParsing -TimeoutSec 2
+            if ($health.StatusCode -eq 200) { $started = $true; break }
+        } catch {}
+        Start-Sleep -Milliseconds 350
+    }
+    if (-not $started) { throw 'The updated relay did not serve the scoreboard on loopback.' }
+    if ($updatedConfig -cne $current) {
+        [IO.File]::Replace($candidate, $config, $backup)
+        $changedConfig = $true
+        & $caddy reload --config $config --adapter caddyfile --address 127.0.0.1:2019
+        if ($LASTEXITCODE) { throw 'Caddy could not load the updated routes.' }
+    }
+} catch {
+    if ($changedConfig) {
+        [IO.File]::Copy($backup, $config, $true)
+        & $caddy reload --config $config --adapter caddyfile --address 127.0.0.1:2019
+    }
+    if ($changedTask) {
+        Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+        Set-ScheduledTask -TaskName $taskName -Action $previousAction | Out-Null
+        Start-ScheduledTask -TaskName $taskName
+    }
+    throw
+}
+Write-Host 'Siege portal installed. Verify https://siege.derptide.net/'

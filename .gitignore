@@ -4,6 +4,10 @@
 /exports/
 /relay/bin/
 /relay/obj/
+/relay/data/
+/relay/wwwroot/atlas.html
+/updater/bin/
+/updater/obj/
 *.dat
 *.exe
 *.pck

@@ -6,6 +6,7 @@ const UI := preload("res://dat_ui.gd")
 const Arena := preload("res://arena.gd")
 const Graphics := preload("res://graphics_settings.gd")
 const DATMaterials := preload("res://dat_materials.gd")
+const CardStand := preload("res://card_stand.gd")
 const PREVIEW_SIZE := Vector2(960, 720)
 
 var overlay: ColorRect
@@ -83,11 +84,18 @@ func inspect(key: String) -> void:
 	shell.add_theme_stylebox_override("panel", UI.surface(Color("#142022"), Color("#627271"), 14, 22, 20))
 	center.add_child(shell)
 	var layout := UI.row(shell, 28)
-	inspection = Face.new()
-	inspection.name = "InspectedCard"
-	inspection.custom_minimum_size = Vector2(420, ceilf(420 / Face.RATIO))
-	layout.add_child(inspection)
-	inspection.configure(key, true)
+	var stand: CardStand
+	if DisplayServer.get_name() == "headless":
+		inspection = Face.new()
+		inspection.name = "InspectedCard"
+		inspection.custom_minimum_size = Vector2(420, ceilf(420 / Face.RATIO))
+		layout.add_child(inspection)
+		inspection.configure(key, true)
+	else:
+		stand = CardStand.new()
+		stand.name = "InspectedCardStand"
+		layout.add_child(stand)
+		inspection = stand.build(key)
 
 	var details := VBoxContainer.new()
 	details.custom_minimum_size.x = 317
@@ -154,6 +162,12 @@ func inspect(key: String) -> void:
 		close_button.focus_previous = views.get_path()
 		views.focus_next = close_button.get_path()
 		views.focus_previous = close_button.get_path()
+	if stand != null:
+		var flip := UI.button("Flip card", stand.flip)
+		flip.name = "FlipInspectedCard"
+		details.add_child(flip)
+		close_button.focus_previous = flip.get_path()
+		flip.focus_next = close_button.get_path()
 	close_button.grab_focus()
 
 func close() -> void:

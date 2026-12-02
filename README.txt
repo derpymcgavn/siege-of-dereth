@@ -115,11 +115,15 @@ decks stay available as drafts, and you can fill them to 60 or load a preset.
 The active deck is used for solo play, hosting and joining.
 
 MULTIPLAYER
-For internet play, open Relay/Host Internet Duel.cmd from the Windows ZIP.
-Choose Host online, then Copy invite. Your opponent pastes the invite into
-Multiplayer > Online and chooses Join online. The temporary relay stays
-online until the host game closes. To use your own public relay, enter its
-wss:// address. See Relay/README.md for dedicated hosting.
+For internet play, choose Host online. Siege connects to the Derptide relay
+automatically. Share the friend code or full invite. Select List room publicly
+to appear in Browse games. A friend can paste either code in Multiplayer >
+Online and choose Join online. Make a player account at siege.derptide.net
+and sign in in-game to confirm scoreboard results with another player.
+
+The Windows build checks for GitHub updates at startup. Update now downloads
+and verifies the release, updates the game files, and reopens the game.
+Choose Later to keep your current version.
 
 For local play, switch Multiplayer to LAN. Choose Host duel, then use Join
 duel on the other computer with the host's LAN address and port.

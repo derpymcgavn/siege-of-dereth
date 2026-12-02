@@ -1777,6 +1777,13 @@ func mosswart_preview() -> void:
 	await create_timer(.22).timeout
 	check(main.inspector.preview_viewport != null, "Ice Tachi has a live 3D card preview")
 	if args.size() > 1: await _campaign_shot(frame, "Siege-of-Dereth-Ice-Tachi-2K")
+	var flip := main.inspector.find_child("FlipInspectedCard", true, false) as Button
+	if check(flip != null, "the physical card can be flipped"):
+		flip.pressed.emit()
+		await create_timer(.5).timeout
+		var stand: Node = main.inspector.find_child("InspectedCardStand", true, false)
+		check(stand.flipped and stand.mount.rotation_degrees.y > 140.0, "the card turns far enough to show the supplied back")
+		if args.size() > 1: await _campaign_shot(frame, "Siege-of-Dereth-Card-Back-2K")
 	if not failed: print("PASS native Green Mire camp, animated Mosswarts and Ice Tachi preview")
 
 func lost_light_preview() -> void:

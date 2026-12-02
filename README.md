@@ -10,7 +10,9 @@ The Ice Tachi and Reed Masks build includes 565 cards, 42 preset decks, 24 story
 
 ## Play online
 
-Run `Relay/Host Internet Duel.cmd` from the Windows ZIP. Choose **Host online** and **Copy invite**. Your opponent opens the same release, pastes the invite in **Multiplayer → Online**, and selects **Join online**. See [the relay guide](relay/README.md) for local testing or a permanent relay.
+Choose **Host online** and share the friend code, or opt in to list your room under **Browse games**. Your opponent can paste the code under **Multiplayer → Online** and select **Join online**. [Create a player account or view the scoreboard and card atlas](https://siege.derptide.net/). Sign in from the game if you want both players to confirm a scoreboard result.
+
+The Windows game checks GitHub at startup and offers to download and install updates. Choose **Later** to keep playing your current build. See [the relay guide](relay/README.md) for custom relay hosting.
 
 ## Open the project
 

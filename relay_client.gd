@@ -27,7 +27,7 @@ static func valid_code(code: String) -> bool:
 		if not CODE_ALPHABET.contains(letter): return false
 	return true
 
-func connect_room(url: String, code: String) -> Error:
+func connect_room(url: String, code: String, token: String, listed: bool, battlefield: String) -> Error:
 	disconnect_room()
 	var connection := WebSocketPeer.new()
 	connection.inbound_buffer_size = MAX_BYTES * 2
@@ -36,7 +36,8 @@ func connect_room(url: String, code: String) -> Error:
 	var error := connection.connect_to_url(url)
 	if error != OK: return error
 	socket = connection
-	admission = {"type": "host" if code.is_empty() else "join", "code": code, "protocol": PROTOCOL}
+	admission = {"type": "host" if code.is_empty() else "join", "code": code, "protocol": PROTOCOL,
+		"token": token, "listed": listed, "battlefield": battlefield}
 	heartbeat = 0.0
 	return OK
 
@@ -50,6 +51,9 @@ func send(packet: Dictionary) -> bool:
 	if socket == null or not admitted: return false
 	var data := var_to_bytes(packet)
 	return data.size() <= MAX_BYTES and socket.put_packet(data) == OK
+
+func report(winner: int) -> bool:
+	return socket != null and admitted and socket.send_text(JSON.stringify({"type": "result", "winner": winner})) == OK
 
 func _process(delta: float) -> void:
 	var current := socket

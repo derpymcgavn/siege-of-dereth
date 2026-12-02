@@ -6,6 +6,8 @@ const Battlefields := preload("res://battlefields.gd")
 const RelayClient := preload("res://relay_client.gd")
 const PROTOCOL := 22
 const DEFAULT_PORT := 27881
+const PORTAL := "https://siege.derptide.net"
+const OFFICIAL_RELAY := "wss://siege.derptide.net/duel"
 signal updated
 
 var mode := "idle"
@@ -23,6 +25,13 @@ var match_id := ""
 var relay: RelayClient
 var relay_url := ""
 var invite := ""
+var account_token := ""
+var official_score := false
+var reported := false
+
+static func default_relay() -> String:
+	var configured := OS.get_environment("SIEGE_RELAY").strip_edges()
+	return configured if RelayClient.valid_url(configured) else OFFICIAL_RELAY
 
 func _ready() -> void:
 	multiplayer.connected_to_server.connect(_joined)
@@ -91,8 +100,8 @@ func join(deck: Dictionary, address: String, port: int) -> void:
 	join_deadline.start()
 	_set_message("Connecting to %s:%d…" % [address, port])
 
-func host_online(deck: Dictionary, url: String, site := Battlefields.DEFAULT) -> void:
-	_open_relay(deck, url.strip_edges(), "", site)
+func host_online(deck: Dictionary, url: String, site := Battlefields.DEFAULT, listed := false) -> void:
+	_open_relay(deck, url.strip_edges(), "", site, listed)
 
 func join_online(deck: Dictionary, url: String, invite_text: String) -> void:
 	var code := invite_text.strip_edges()
@@ -104,19 +113,21 @@ func join_online(deck: Dictionary, url: String, invite_text: String) -> void:
 	if not RelayClient.valid_code(code):
 		_set_message("Enter the eight-character room code or paste a full invite.")
 		return
-	_open_relay(deck, url.strip_edges(), code, Battlefields.DEFAULT)
+	_open_relay(deck, url.strip_edges(), code, Battlefields.DEFAULT, false)
 
-func _open_relay(deck: Dictionary, url: String, code: String, site: String) -> void:
+func _open_relay(deck: Dictionary, url: String, code: String, site: String, listed: bool) -> void:
 	if not Catalog.valid_deck(deck): return
 	if not RelayClient.valid_url(url):
 		_set_message("Enter a relay URL starting with wss:// or paste a full invite.")
 		return
 	_stop()
-	var error := relay.connect_room(url, code)
+	var token := account_token if url == OFFICIAL_RELAY else ""
+	var error := relay.connect_room(url, code, token, listed, site)
 	if error != OK:
 		_set_message("Could not open the relay. " + error_string(error))
 		return
 	relay_url = url
+	official_score = not token.is_empty()
 	mode = "host" if code.is_empty() else "guest"
 	local_seat = 0 if mode == "host" else 1
 	local_deck = _network_deck(deck)
@@ -201,6 +212,7 @@ func _receive_view(snapshot: Dictionary) -> void:
 		return
 	join_deadline.stop()
 	view = snapshot
+	_report_result(int(view.get("winner", -1)))
 	message = ""
 	updated.emit()
 
@@ -251,9 +263,14 @@ func _publish() -> void:
 	if mode == "host":
 		if not relay_url.is_empty():
 			_send_relay({"type": "view", "data": _snapshot(1)})
+			_report_result(game.winner)
 		elif guest_id > 1:
 			_receive_view.rpc_id(guest_id, _snapshot(1))
 	updated.emit()
+
+func _report_result(winner: int) -> void:
+	if official_score and not reported and winner in [0, 1]:
+		reported = relay.report(winner)
 
 func _snapshot(seat: int) -> Dictionary:
 	var snapshot: Dictionary = game.snapshot(seat)
@@ -299,6 +316,8 @@ func _stop() -> void:
 	match_id = ""
 	relay_url = ""
 	invite = ""
+	official_score = false
+	reported = false
 	relay.disconnect_room()
 	var peer := multiplayer.multiplayer_peer
 	if peer != null:
