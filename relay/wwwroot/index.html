@@ -5,42 +5,50 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Siege of Dereth duels, player standings, and the card atlas.">
   <title>Siege of Dereth</title>
-  <link rel="stylesheet" href="/site.css">
+  <link rel="stylesheet" href="/site.css?v=inked-dereth-pennant">
   <script src="/site.js" defer></script>
 </head>
 <body>
+  <div class="landscape" aria-hidden="true">
+    <div class="landscape-art"><span class="pennant-crest dereth-mark"></span></div>
+  </div>
   <header class="top">
     <nav aria-label="Main navigation">
-      <a class="brand" href="/">Siege of Dereth</a>
+      <a class="brand" href="/"><span class="crest dereth-mark" aria-hidden="true"></span>Siege of Dereth</a>
       <div class="links">
         <a href="#scoreboard">Scoreboard</a>
         <a href="/atlas">Card Atlas</a>
-        <a href="https://github.com/derpymcgavn/siege-of-dereth">Source code</a>
-        <a class="button" href="https://github.com/derpymcgavn/siege-of-dereth/releases/latest">Download game</a>
+        <a href="https://github.com/derpymcgavn/siege-of-dereth">Source Code</a>
+        <a class="download" href="https://github.com/derpymcgavn/siege-of-dereth/releases/latest">Download Game</a>
       </div>
     </nav>
   </header>
   <main>
-    <section class="hero">
-      <div>
-        <h1>Siege of Dereth</h1>
+    <section class="hero paper" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <h1 id="hero-title">Siege of Dereth</h1>
         <p>Challenge a friend, climb the scoreboard, and browse the cards of Dereth.</p>
         <a class="button primary" href="/atlas">Open Card Atlas</a>
       </div>
-      <img src="/card-back.png" alt="">
+      <img src="/card-back.png" alt="" width="1024" height="1536" fetchpriority="high">
     </section>
     <div class="panels">
-      <section class="panel" id="scoreboard" aria-labelledby="score-title">
-        <div class="panel-head"><h2 id="score-title">Scoreboard</h2><button id="refresh" type="button">Refresh</button></div>
+      <section class="panel paper" id="scoreboard" aria-labelledby="score-title">
+        <div class="panel-head">
+          <h2 id="score-title"><span class="ribbon-icon" aria-hidden="true">⚔</span>Scoreboard</h2>
+          <button id="refresh" type="button">Refresh</button>
+        </div>
         <p>Wins and losses count once both signed-in players confirm the result.</p>
         <p id="score-status" role="status">Loading standings…</p>
-        <table id="scores" hidden>
-          <thead><tr><th scope="col">Rank</th><th scope="col">Player</th><th scope="col">Wins</th><th scope="col">Losses</th></tr></thead>
-          <tbody></tbody>
-        </table>
+        <div class="table-wrap">
+          <table id="scores" hidden>
+            <thead><tr><th scope="col">Rank</th><th scope="col">Player</th><th scope="col">Wins</th><th scope="col">Losses</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
       </section>
-      <section class="panel account" aria-labelledby="account-title">
-        <h2 id="account-title">Player account</h2>
+      <section class="panel paper account" aria-labelledby="account-title">
+        <h2 id="account-title"><span class="ribbon-icon account-icon" aria-hidden="true"></span>Player Account</h2>
         <p>Use the same account in the game to record your online duels.</p>
         <form id="credentials">
           <label for="username">Username</label>
@@ -58,6 +66,6 @@
       </section>
     </div>
   </main>
-  <footer>Siege of Dereth · An Asheron’s Call fan project</footer>
+  <footer><p>Siege of Dereth <span aria-hidden="true">·</span> An Asheron’s Call fan project</p></footer>
 </body>
 </html>
