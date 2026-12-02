@@ -6,7 +6,7 @@ Siege of Dereth is an Asheron's Call fan card battler built in Godot. Tap towns 
 
 Download the Windows ZIP from [Releases](https://github.com/derpymcgavn/siege-of-dereth/releases). Extract it and run `Play/Siege of Dereth.exe`, keeping its `.pck` beside it. If your system has trouble with the Vulkan renderer, use `Play/Play with Compatibility.cmd`.
 
-The Drudge Fort and Sleepless Forges release includes 626 cards, 45 preset decks, 24 story duels, and 12 battlefields. Open **Deck builder → Preview presets → Drudge Horde** and choose **Try Drudge Horde** to play the 60-card deck at the fort. Golem Sanctum and Prismwork Assembly are also available as practice decks. The downloadable card atlas opens offline in a browser.
+Version 0.5.0 includes 643 cards, 47 preset decks, and the playable Dereth Graveyard. Find **Mhoire After Dark** and **Jester’s Madness** under **Deck builder → Preview presets**. [Play in a browser](https://siege.derptide.net/play/) or use the Windows client to join the same online rooms. When the website enables CAPTCHA, desktop players sign in using a one-time code generated in their website account.
 
 ## Play online
 
