@@ -531,6 +531,7 @@
       const foundry = cards.filter(card => card.story === 'The Sleepless Forges');
       const feats = (color, feat) => cards.filter(card => card.color === color && card.kind === 'unit' && cardFeats(card).includes(feat)).length;
       const families = (color, family) => cards.filter(card => card.color === color && card.family === family).length;
+      const summons = color => cards.filter(card => card.color === color && card.kind === 'unit' && card.type !== 'Token Summon');
       const priority = (name, evidence, proposal, label, filter = {}) => `
         <article class="priority" data-color="${filter.color || ''}">
           <h3>${escape(name)}</h3><p>${escape(evidence)}</p><p><strong>Next addition</strong> ${escape(proposal)}</p>
@@ -540,7 +541,7 @@
         ...(foundry.length ? [
           priority('Colorless artifacts change the curve',
             cardByKey.has('forge_singularity_array')
-              ? `${cards.filter(card => card.color === 'colorless' && isArtifact(card)).length} colorless artifacts, including artifact summons. Assembly discounts each card by 1 per artifact in play.`
+              ? `${cards.filter(card => card.color === 'colorless' && isArtifact(card)).length} colorless artifacts, including artifact summons. Assembly discounts a card by 1 for each artifact you control.`
               : `${cardCount('colorless', 'artifact')} artifacts can be cast using any mana.`,
             'Play Golem Sanctum against red Rush and green Overrun. Track how early the first discounted Construct enters play.',
             'See colorless artifacts', { color: 'colorless', type: 'artifact' }),
@@ -572,25 +573,27 @@
             : 'Try a control payoff that rewards binding or recalling enemy summons.',
           'See blue sorceries', { color: 'blue', type: 'sorcery' }),
         priority('Red Shadows have an attack payoff',
-          `Red has ${feats('red', 'Rush')} Rush summons and ${families('red', 'Shadow')} Shadows. ` + (foundry.length
+          `Red has ${feats('red', 'Rush')} Rush summons, ${feats('red', 'Airborne')} Airborne summons, and ${families('red', 'Shadow')} Shadows. ` + (foundry.length
             ? 'The Tou-Tou Shadow Courier rallies the others when it attacks with Equipment fitted.'
             : 'Shadow Lieutenant boosts the others when it attacks.'),
           foundry.length
             ? 'Compare the Courier and Lieutenant as lead attackers, then try moving the Courier’s Equipment to another summon.'
             : 'Check how often the Lieutenant can attack before the rest of the lane line-up. A durable two-mana Shadow would give it a partner.',
           'See red summons', { color: 'red', type: 'unit' }),
-        priority('Green can protect and heal its board',
-          `Might of the Lugians grants your current summons +2 attack and Breakthrough for the turn. Green has ${feats('green', 'Breakthrough')} printed Breakthrough summons.`,
-          'Try a narrower payoff that rewards keeping a full line of Aun alive.',
+        priority('Green can protect and heal its heavy summons',
+          cardByKey.has('dire_champion_monouga')
+            ? `Green has ${summons('green').filter(card => card.cost >= 6).length} summons at six mana or more. Holtburg Wilds pairs them with Adja’s healing spells and Piercing Protection Other.`
+            : 'Might of the Lugians gives your current summons +2 attack and Breakthrough for the turn.',
+          'Check how often Holtburg survives the early game and reaches six mana with a lane open for a finisher.',
           'See green cards', { color: 'green' }),
         priority('Poison pressures from the air',
-          'Venom can win at ten poison counters. Airborne Phyntos Wasps fly past ground summons and archers with Skyguard can block them.',
+          'Venom can win at ten poison counters. Airborne Phyntos Wasps bypass ground blockers without Skyguard. If a Wasp blocks a ground attacker, both deal combat damage normally.',
           'Play Blackmire Venom against Glenden Sky Patrol to gauge how many affordable Skyguard answers each color needs.',
           'See Venom summons', { feat: 'Venom' }),
-        priority('Violet has late-game anchors',
-          `Hoshino Kei and Geraine IV give violet different finishers. Violet has ${cardCount('violet', 'town')} mana locations, and the Book of Eibhil adds a relic that punishes blockers over time.`,
-          'Compare Hoshino’s warded line with the Book’s recovery plan and check whether each rewards a different curve.',
-          'See the Dericost story', { story: 'Dericost and the Book of Eibhil' })
+        priority('Violet’s early curve is still thin',
+          `Violet has ${summons('violet').filter(card => card.cost <= 1).length} summons at one mana or less and ${cardCount('violet', 'town')} printed mana locations. Hoshino Kei and Geraine IV anchor the late game.`,
+          'Check whether Blackmire Rising can find enough early violet mana to hold off red Rush.',
+          'See violet summons', { color: 'violet', type: 'unit' })
       ].join('');
       get('mix').innerHTML = `<table aria-label="Card counts by mana color and type">
         <thead><tr><th scope="col">Type</th>${colors.map(c => `<th scope="col" class="${c}">${title(c)}</th>`).join('')}<th scope="col">Total</th></tr></thead>
@@ -600,14 +603,14 @@
             `<td><button type="button" class="${colors[i]}" data-browse='${JSON.stringify({ color: colors[i], type: key })}'
             aria-label="${count} ${colors[i]} ${label}">${count}</button></td>`).join('')}<td>${counts.reduce((a, b) => a + b, 0)}</td></tr>`;
         }).join('')}<tr><th scope="row">Total</th>${colors.map(c => `<td>${cardCount(c)}</td>`).join('')}<td>${cards.length}</td></tr></tbody></table>`;
-      const bands = [[1, 2], [3, 4], [5, Infinity]];
+      const bands = [[0, 2], [3, 4], [5, Infinity]];
       const curve = colors.map(color => bands.map(([from, to]) =>
-        cards.filter(card => card.color === color && card.kind === 'unit' && card.cost >= from && card.cost <= to).length));
+        summons(color).filter(card => card.cost >= from && card.cost <= to).length));
       const max = Math.max(...curve.flat());
       get('costs').innerHTML = colors.map((color, i) => `<div>
         <h3 class="${color}">${title(color)}</h3>
-        ${curve[i].map((count, j) => `<p><span>${['1–2 mana', '3–4 mana', '5+ mana'][j]}</span><strong>${count}</strong></p>
-          <meter class="${color}" min="0" max="${max}" value="${count}" aria-label="${title(color)} ${['one or two', 'three or four', 'five or more'][j]} mana summons"></meter>`).join('')}
+        ${curve[i].map((count, j) => `<p><span>${['0–2 mana', '3–4 mana', '5+ mana'][j]}</span><strong>${count}</strong></p>
+          <meter class="${color}" min="0" max="${max}" value="${count}" aria-label="${title(color)} ${['zero to two', 'three or four', 'five or more'][j]} mana summons"></meter>`).join('')}
         </div>`).join('');
       get('coverage').innerHTML = `<div><h3>Preset deck coverage</h3>
         <p>${cards.length - unused.length} of ${cards.length} cards appear in the ${decks.length} built-in decks, counting starting locations.

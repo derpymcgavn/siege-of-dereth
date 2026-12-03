@@ -36,7 +36,7 @@ const CARDS := {
 }
 const FAMILY := {
 	"pyre_skeleton": "Undead", "corrupted_dread": "Undead", "wight_captain": "Undead",
-	"wight_blade_sorcerer": "Undead", "corrupted_pyre_oak": "Elemental", "deathtail": "Rat", JESTER: "Undead",
+	"wight_blade_sorcerer": "Undead", "corrupted_pyre_oak": "Golem", "deathtail": "Rat", JESTER: "Undead",
 }
 const NIGHT_ATTACK := {"wight_captain": 2, "corrupted_pyre_oak": 2}
 const LEGENDS := {

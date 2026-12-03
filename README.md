@@ -6,7 +6,7 @@ Siege of Dereth is an Asheron's Call fan card battler built in Godot. Tap towns 
 
 Download the Windows ZIP from [Releases](https://github.com/derpymcgavn/siege-of-dereth/releases). Extract it and run `Play/Siege of Dereth.exe`, keeping its `.pck` beside it. If your system has trouble with the Vulkan renderer, use `Play/Play with Compatibility.cmd`.
 
-Version 0.5.0 includes 643 cards, 47 preset decks, and the playable Dereth Graveyard. Find **Mhoire After Dark** and **Jester’s Madness** under **Deck builder → Preview presets**. [Play in a browser](https://siege.derptide.net/play/) or use the Windows client to join the same online rooms. When the website enables CAPTCHA, desktop players sign in using a one-time code generated in their website account.
+Version 0.6.0 includes 664 cards and 47 preset decks. The update adds Dereth alchemy and Chorizite, rebalances Olthoi Hive and Golem Sanctum, and lets player healing exceed the starting 20 health. [Play in a browser](https://siege.derptide.net/play/) or use the Windows client to join the same online rooms. When the website enables CAPTCHA, desktop players sign in using a one-time code generated in their website account.
 
 ## Play online
 
@@ -22,4 +22,4 @@ The `Windows Desktop` export preset creates an executable and its companion `.pc
 
 ## Browser build
 
-Use the standard Godot editor and its single-threaded Web export template. With Pillow installed, run `python web/build.py --godot PATH_TO_GODOT --output PATH_TO_RELAY_WWWROOT/play`. The initial download includes the whole card catalogue, native battlefields, and the new Graveyard models. **Load more 3D models** downloads the separate model pack for the rest of the collection. Keep the files together and serve them through the relay’s `/play/` route. A public Caddy installation also needs `/play /play/*` on its Siege reverse-proxy matcher. Desktop and browser players can share an online room when their game protocol versions match.
+Use the standard Godot editor and its single-threaded Web export template. With Pillow installed, run `python web/build.py --godot PATH_TO_GODOT --output PATH_TO_RELAY_WWWROOT/play`. The initial download includes the whole card catalogue, native battlefields, and the core combat models. **Load more 3D models** downloads the separate model pack for the rest of the collection. Keep the files together and serve them through the relay’s `/play/` route. A public Caddy installation also needs `/play /play/*` on its Siege reverse-proxy matcher. Desktop and browser players can share an online room when their game protocol versions match.

@@ -38,6 +38,8 @@ func _run() -> void:
 		"frontier": await frontier_preview()
 		"chronicle": await chronicle_preview()
 		"mechanics": await battle_mechanics_preview()
+		"life_gain": await life_gain_preview()
+		"alchemy": await alchemy_preview()
 		"graphics": await graphics_settings_preview()
 		"graphics_restart": await graphics_restart()
 		"defeat": await defeat_preview()
@@ -367,7 +369,7 @@ func hive_preview() -> void:
 	check(played_cards == expected and own.towns == [recipe.home] and owned == main.store.collection.owned and saved == main.store.decks,
 		"the brood plays without changing the saved collection")
 	own.hand = ["olthoi_worker", "olthoi_warrior", "olthoi_needler", "adolescent_olthoi_brood_matron", "young_olthoi_queen"]
-	own.mana.green = 5
+	own.mana.green = 6
 	session._publish()
 	session.request("play", 0, "own", 0)
 	session.request("play", 0, "own", 1)
@@ -674,7 +676,7 @@ func graphics_restart() -> void:
 	if not failed: print("PASS saved display and graphics options restore after restart, and Cancel leaves them intact")
 
 func _test_rules() -> void:
-	check(Catalog.CARDS.size() == 643 and Catalog.preset_names().size() == 47, "643-card catalog and 47 presets")
+	check(Catalog.CARDS.size() == 664 and Catalog.preset_names().size() == 47, "664-card catalog and 47 presets")
 	for key: String in Catalog.CARDS:
 		var visual := Catalog.visual_key(key)
 		check(ResourceLoader.exists("res://assets/card-%s.png" % visual), "DAT art for " + key)
@@ -755,6 +757,7 @@ func _test_rules() -> void:
 	_test_frontier()
 	_test_chronicle()
 	_test_battle_mechanics()
+	_test_airborne_blockers()
 	_test_olthoi_hive()
 	_test_graveyard()
 	_test_construct_decks()
@@ -766,11 +769,280 @@ func _test_rules() -> void:
 	_test_lost_light()
 	_test_mosswart_rules()
 	_test_sleepless_forges()
+	_test_early_constructs()
+	_test_sanctum_equipment_stack()
+	_test_alchemy_and_refit()
 	_test_array_and_dual_lands()
 	_test_drudge_horde()
+	_test_neftet_swarms()
+	_test_green_tanks_and_blackmire()
+	_test_uncapped_player_health()
 	_test_graveyard_phases()
 	_test_jester_wagers()
-	if not failed: print("PASS 643 DAT card artworks, 47 decks, and Graveyard and Jester combat rules")
+	if not failed: print("PASS 664 DAT card artworks, 47 decks, and alchemy, Hive, Construct, and campaign combat rules")
+
+func _test_green_tanks_and_blackmire() -> void:
+	var wilds := Catalog.recipe("Holtburg Wilds")
+	var blackmire := Catalog.recipe("Blackmire Rising")
+	for key: String in ["plate_armoredillo", "hoary_mattekar", "dire_champion_monouga",
+			"adjas_gift", "adjas_intervention", "piercing_protection_other"]:
+		check(key in wilds.cards, "Holtburg Wilds includes " + key)
+	for key: String in ["burun_ruuk_adherent", "burun_ruuk_shaman"]:
+		check(key in blackmire.cards and Catalog.creature_type(key) == "Burun", "Blackmire includes " + key)
+
+	var game := Rules.new()
+	game.start([wilds, blackmire], false)
+	var own: Dictionary = game.sides[0]
+	var foe: Dictionary = game.sides[1]
+	own.hand = ["plate_armoredillo", "piercing_protection_other", "adjas_gift", "adjas_intervention", "dire_champion_monouga"]
+	own.mana.green = 7
+	check(game.apply(0, "play", 4, "own", 2) != "", "Dire Champion requires eight green mana")
+	check(game.apply(0, "play", 0, "own", 0) == "" and own.mana.green == 2
+		and own.field[0].health == 8 and own.field[0].ward == 2, "Plate Armoredillo enters with eight health and Ward 2")
+	foe.field[0] = _test_unit("guruk_hulk", 6, 7)
+	var protection := "piercing_protection_other"
+	check(not Rules.target_is_legal(own, foe, protection, "foe", 0)
+		and not Rules.target_is_legal(own, foe, protection, "own", 1), "Protection targets only occupied friendly lanes")
+	check(game.apply(0, "play", 0, "own", 0) == "" and own.field[0].ward == 3
+		and not Rules.target_is_legal(own, foe, protection, "own", 0), "Protection upgrades an existing ward without stacking it")
+	check(game.apply(0, "end", -1, "none", -1) == ""
+		and game.apply(1, "attack", -1, "none", 0) == ""
+		and own.field[0].health == 5 and not own.field[0].has("ward"), "Ward absorbs three damage and expires after the hit")
+	foe.hand = ["burun_ruuk_adherent", "burun_ruuk_shaman"]
+	foe.mana.violet = 3
+	check(game.apply(1, "play", 1, "own", 0) != "" and foe.mana.violet == 3, "Burun Shaman still needs an open lane")
+	foe.field[0] = null
+	check(game.apply(1, "play", 1, "own", 0) == "" and own.field[0].weakening == 1
+		and game.apply(1, "play", 0, "own", 1) == "" and foe.mana.violet == 0
+		and foe.field[1].health == 3 and Rules.unit_attack(foe.field[1]) == 0, "Cheap Burun weaken the opposing lane and provide a blocker")
+	check(game.apply(1, "end", -1, "none", -1) == "", "Green gets its next turn")
+	own.health = 16
+	own.mana.green = 13
+	check(game.apply(0, "play", own.hand.find("adjas_gift"), "own", 0) == ""
+		and own.field[0].health == 8 and game.last_event.amount == 3,
+		"Adja’s Gift caps healing at the summon’s maximum health and reports the actual healing")
+	check(game.apply(0, "play", own.hand.find("adjas_intervention"), "none", -1) == ""
+		and own.health == 22 and game.last_event.amount == 6, "Adja’s Intervention grants six health even past twenty")
+	check(game.apply(0, "play", own.hand.find("dire_champion_monouga"), "own", 2) == ""
+		and own.field[2].health == 11, "Dire Champion Monouga enters with eleven health")
+	var enemy_health: int = foe.health
+	foe.field[2] = _test_unit("guard", 0, 3)
+	game.apply(0, "end", -1, "none", -1)
+	game.apply(1, "end", -1, "none", -1)
+	check(game.apply(0, "attack", -1, "none", 2) == "" and foe.field[2] == null
+		and foe.health == enemy_health - 4, "Dire Champion Monouga pushes four Breakthrough damage past a blocker")
+
+func _test_uncapped_player_health() -> void:
+	var game := Rules.new()
+	game.start([Catalog.recipe("Holtburg Wilds"), Catalog.recipe("Blackmire Venom")], false)
+	var own: Dictionary = game.sides[0]
+	var foe: Dictionary = game.sides[1]
+	check(own.health == Rules.STARTING_HEALTH and foe.health == Rules.STARTING_HEALTH, "Both players start at twenty health")
+	own.hand = ["adjas_intervention", "heal_self", "drain_health"]
+	own.mana.green = 4
+	own.mana.red = 2
+	own.poison = 9
+	check(game.apply(0, "play", 0, "none", -1) == "" and own.health == 26
+		and game.last_event.amount == 6 and game.snapshot(1).sides[0].health == 26,
+		"Adja’s Intervention can be cast at twenty and publishes all 26 health to the opponent")
+	check(game.apply(0, "play", 0, "none", -1) == "" and own.health == 29,
+		"Heal Self is legal when the caster already has more than twenty health")
+	foe.field[0] = _test_unit("guard", 2, 6)
+	check(game.apply(0, "play", 0, "foe", 0) == "" and own.health == 31 and foe.field[0].health == 4,
+		"Drain Health also raises player health above twenty")
+	own.field[1] = _test_unit("aerfalle_legend", 3, 5)
+	check(game.apply(0, "attack", -1, "none", 1) == "" and own.health == 34 and game.last_event.lifelink == 3,
+		"Life Siphon grants all combat healing above twenty")
+	own.field[0] = _test_unit("guard", 5, 7)
+	_seed_equipment(own, "staff_of_aerfalle", 0)
+	check(game.apply(0, "attack", -1, "none", 0) == "" and foe.field[0] == null
+		and own.health == 36 and game.last_event.staff_healed == 2,
+		"Staff of Aerfalle still grants health when its bearer survives a kill above twenty health")
+	check(own.poison == 9 and game.apply(0, "end", -1, "none", -1) == "", "Life gain leaves poison counters in place")
+	foe.field[2] = _test_unit("mire_phyntos_wasp", 2, 3)
+	check(game.apply(1, "attack", -1, "none", 2) == "" and game.winner == 1
+		and own.health == 34 and own.poison >= Rules.POISON_LIMIT, "Lethal poison still wins against a player with extra health")
+
+func life_gain_preview() -> void:
+	root.size = Vector2i(1360, 954)
+	root.content_scale_size = root.size
+	var main := Main.instantiate()
+	root.add_child(main)
+	await process_frame
+	var connection = main.session
+	connection.solo(Catalog.recipe("Holtburg Wilds"), Catalog.recipe("Blackmire Rising"))
+	var own: Dictionary = connection.game.sides[0]
+	own.hand = ["adjas_intervention"]
+	own.mana.green = 3
+	connection._publish()
+	await process_frame
+	connection.request("play", 0, "none")
+	var bar := main.find_child("PlayerHealth", true, false) as ProgressBar
+	var life := main.find_child("PlayerLifeTotal", true, false) as Label
+	check(life.text == "26 HP" and bar.max_value == 26, "The tabletop shows 26 HP and expands the meter")
+	check(await until(func() -> bool: return is_equal_approx(bar.value, 26.0)), "The meter animates past twenty")
+	own.health = 23
+	connection._publish()
+	bar = main.find_child("PlayerHealth", true, false) as ProgressBar
+	life = main.find_child("PlayerLifeTotal", true, false) as Label
+	check(life.text == "23 HP" and bar.max_value == 26, "The meter keeps its scale when health falls")
+	check(await until(func() -> bool: return is_equal_approx(bar.value, 23.0)), "The meter shows damage above twenty")
+	if not failed: print("PASS tabletop life total and animated meter above twenty health")
+
+func _test_early_constructs() -> void:
+	var golem := "sparring_golem"
+	var squire := "invading_copper_cog_squire"
+	var phalanx := "invading_iron_blade_phalanx"
+	var sanctum := Catalog.recipe(Catalog.Forge.SANCTUM_DECK)
+	var prismwork := Catalog.recipe(Catalog.Forge.PRISM_DECK)
+	for key: String in [golem, squire, phalanx]:
+		check(Catalog.is_artifact(key) and Catalog.is_construct(key) and sanctum.cards.count(key) == 2,
+			"The Sanctum preset includes the colorless artifact summon " + key)
+	check(prismwork.cards.count(squire) == 2 and prismwork.cards.count(phalanx) == 2, "Prismwork includes both Gear Knights")
+	var game := Rules.new()
+	game.start([sanctum, prismwork], false)
+	var own := game.sides[0]
+	var foe := game.sides[1]
+	own.hand = [golem, squire, phalanx]
+	check(Rules.cast_cost(own, phalanx, foe) == 2, "Phalanx costs two before the first artifact")
+	check(game.apply(0, "play", 0, "own", 0) == "" and Rules.cast_cost(own, phalanx, foe) == 1
+		and Rules.unit_attack(own.field[0]) == 0, "Sparring Golem costs zero and counts toward Assembly")
+	check(game.apply(0, "tap_land", 0, "none", -1) == "" and game.apply(0, "play", 0, "own", 1) == ""
+		and own.mana.red == 0 and Rules.cast_cost(own, phalanx, foe) == 0, "Squire costs one and completes Assembly")
+	check(game.apply(0, "play", 0, "own", 2) == "" and Rules.artifact_count(own, foe) == 3, "Phalanx enters without spending mana")
+	game.apply(0, "end", -1, "none", -1)
+	foe.field[0] = _test_unit("guard", 1, 3)
+	foe.field[2] = _test_unit("green_wasp", 1, 3)
+	var player_health: int = own.health
+	check(game.apply(1, "attack", -1, "none", 0) == "" and own.field[0] == null and own.health == player_health
+		and foe.field[0].health == 3, "Sparring Golem absorbs an attack without dealing damage")
+	check(game.apply(1, "attack", -1, "none", 2) == "" and foe.field[2].health == 2
+		and own.field[2].health == 1 and own.health == player_health, "Phalanx's crossbow intercepts an Airborne summon")
+
+func _test_sanctum_equipment_stack() -> void:
+	var deck := Catalog.recipe(Catalog.Forge.SANCTUM_DECK)
+	var maul := Catalog.Forge.MAUL
+	var wood := "wood_golem"
+	var obsidian := "small_obsidian_golem"
+	var craftsmaster := "copper_cog_craftsmaster"
+	var freebies: Array = deck.cards.filter(func(key: String) -> bool:
+		return Catalog.CARDS[key][2] == "unit" and Catalog.CARDS[key][3] == 0 and Catalog.is_artifact(key))
+	check(freebies.size() == 6 and deck.cards.count(maul) == 3, "Sanctum has six free artifact summons and three Mauls")
+	var mace: PackedScene = load("res://assets/arena/card-item-forge_sanctum_maul.res")
+	var model := mace.instantiate()
+	check(model.get_meta("dat_setup") == "02000AEE", "Sanctum Maul uses the native Pyreal Mace model")
+	model.free()
+	for key: String in [wood, obsidian, craftsmaster]:
+		check(Catalog.is_construct(key) and Catalog.is_artifact(key) and key in deck.cards,
+			"New artifact Construct in Golem Sanctum: " + key)
+	var game := Rules.new()
+	var decks := [deck, Catalog.starter("Gaerlan")]
+	game.start(decks, false)
+	var own: Dictionary = game.sides[0]
+	var foe: Dictionary = game.sides[1]
+	own.hand = [obsidian, wood, obsidian, "forge_iron_rivets", maul, maul]
+	check(game.apply(0, "play", 0, "own", 0) == "" and not own.field[0].has("ward")
+		and game.apply(0, "play", 0, "own", 1) == "" and game.apply(0, "play", 0, "own", 2) == ""
+		and own.field[2].ward == 1 and Rules.cast_cost(own, maul, foe) == 2,
+		"Free Constructs fuel Assembly and the second Obsidian Golem gains Ward")
+	own.mana.green = 10
+	check(_play_and_equip(game, 0, 0, 1) and Rules.cast_cost(own, maul, foe) == 1
+		and _play_and_equip(game, 0, 0, 1) and Rules.cast_cost(own, maul, foe) == 0
+		and Rules.unit_attack(own.field[1]) == 4, "Rivets discount the Maul and feed its attack bonus")
+	check(_play_and_equip(game, 0, 0, 1) and Rules.unit_attack(own.field[1]) == 9
+		and own.field[1].health == 4, "Both fitted Mauls count all other fitted pieces")
+	check(game.apply(0, "equip", 0, "own", 2) == "" and Rules.unit_attack(own.field[1]) == 7
+		and own.field[1].health == 3 and own.field[2].health == 2, "Moving the Rivets updates both bearers immediately")
+	check(game.apply(0, "equip", 1, "own", 2) == "" and Rules.unit_attack(own.field[1]) == 3
+		and Rules.unit_attack(own.field[2]) == 3, "Moving a Maul transfers its stacking bonus")
+
+	game.start(decks, false)
+	own = game.sides[0]
+	own.hand = [craftsmaster]
+	own.mana.green = 2
+	check(game.apply(0, "play", 0, "own", 1) == "" and game.apply(0, "tap_shaman", 1, "none", -1) != "",
+		"A fresh Craftsmaster cannot channel mana")
+	check(game.apply(0, "end", -1, "none", -1) == "" and game.apply(1, "end", -1, "none", -1) == ""
+		and game.apply(0, "tap_shaman", 1, "none", -1) == "" and own.mana.green == 1
+		and not Rules.can_attack(own.field[1]) and game.apply(0, "tap_shaman", 1, "none", -1) != "",
+		"The Craftsmaster channels once while ready and spends its attack")
+
+func _test_alchemy_and_refit() -> void:
+	var draught := Catalog.Chronicle.HEALTH_DRAUGHT
+	var potion := Catalog.Chronicle.DISPEL_POTION
+	var chorizite := Catalog.Chronicle.CHORIZITE
+	var refit := Catalog.Forge.REFIT
+	var game := Rules.new()
+	game.start([Catalog.recipe("Holtburg Wilds"), Catalog.recipe("Blackmire Venom")], false)
+	var own: Dictionary = game.sides[0]
+	var foe: Dictionary = game.sides[1]
+	own.health = 20
+	own.poison = 8
+	own.hand = [draught, potion, potion]
+	own.mana.green = 6
+	check(game.apply(0, "play", 0, "none", -1) == "" and own.health == 22 and own.poison == 6
+		and game.last_event.cleansed == 2, "Health Draught heals above twenty and removes two poison counters")
+	check(game.apply(0, "play", 0, "none", -1) == "" and game.snapshot(1).sides[0].poison_ward
+		and game.apply(0, "play", 0, "none", -1) != "" and own.mana.green == 2,
+		"One Dispel Potion can be prepared and both players can see it")
+	check(game.apply(0, "end", -1, "none", -1) == "", "Pass to the Venom deck")
+	foe.hand = ["acid_stream"]
+	foe.mana.green = 2
+	foe.field[0] = _test_unit("gold_phyntos_wasp", 4, 5)
+	foe.field[1] = _test_unit("mire_phyntos_wasp", 2, 3)
+	check(game.apply(1, "play", 0, "face", -1) == "" and own.health == 19 and own.poison_ward,
+		"Ordinary spell damage leaves the potion prepared")
+	check(game.apply(1, "attack", -1, "none", 0) == "" and own.health == 15 and own.poison == 6
+		and not own.poison_ward and game.last_event.poison_prevented == 3, "The potion prevents one entire Venom hit's poison")
+	check(game.apply(1, "attack", -1, "none", 1) == "" and own.health == 13 and own.poison == 8,
+		"The next Venom attack adds poison normally")
+
+	var decks := [Catalog.recipe(Catalog.Forge.SANCTUM_DECK), Catalog.recipe("Quiddity Countermagic")]
+	game.start(decks, false)
+	own = game.sides[0]
+	foe = game.sides[1]
+	own.hand = [chorizite, "wood_golem", "forge_iron_rivets", refit, refit]
+	own.deck = ["forge_golem_frame", "tufa", "lin"]
+	own.mana.red = 8
+	foe.prepared_dispel = true
+	check(game.apply(0, "play", 0, "none", -1) == "" and not foe.prepared_dispel and game.last_event.drawn == 1
+		and own.equipment[0].key == chorizite and not Catalog.is_equipment(chorizite),
+		"Ground Chorizite clears a prepared counter and draws while staying in the artifact row")
+	own.deck.push_front("forge_golem_frame")
+	check(game.apply(0, "play", 0, "own", 1) == ""
+		and not Rules.target_is_legal(own, foe, refit, "own", 1)
+		and _play_and_equip(game, 0, 0, 1), "Kaytin needs an equipped starter Construct")
+	check(game.apply(0, "play", 0, "own", 1) == "" and own.field[1].key == "forge_golem_frame"
+		and own.field[1].health == 5 and not own.field[1].ready and "wood_golem" in own.fallen and own.equipment[1].lane == -1
+		and not Rules.target_is_legal(own, foe, refit, "own", 1),
+		"Refit retires the old Construct, leaves its Equipment, and places a fresh Colossus")
+	own.field[0] = _test_unit("wood_golem", 1, 1)
+	check(game.apply(0, "equip", 1, "own", 0) == "" and game.apply(0, "play", 0, "own", 0) == ""
+		and own.field[0] == null and "tufa" in own.hand and "lin" in own.hand and game.last_event.drawn == 2,
+		"Kaytin draws two cards when the last Colossus is already out")
+
+func alchemy_preview() -> void:
+	var main := Main.instantiate()
+	root.add_child(main)
+	await process_frame
+	var connection = main.session
+	connection.solo(Catalog.recipe("Holtburg Wilds"), Catalog.recipe("Blackmire Venom"))
+	var own: Dictionary = connection.game.sides[0]
+	var foe: Dictionary = connection.game.sides[1]
+	own.hand = [Catalog.Chronicle.DISPEL_POTION]
+	own.mana.green = 2
+	own.poison = 8
+	connection._publish()
+	connection.request("play", 0)
+	check(main.find_child("PoisonWardStatus", true, false) != null, "The duel HUD shows a prepared potion")
+	connection.game.apply(0, "end", -1, "none", -1)
+	foe.field[0] = _test_unit("mire_phyntos_wasp", 2, 3)
+	connection.game.apply(1, "attack", -1, "none", 0)
+	connection._publish()
+	check(main.find_child("PoisonWardStatus", true, false) == null and own.poison == 8
+		and own.health == 18 and connection.view.effect.poison_prevented == 2,
+		"The duel HUD consumes the potion and retains the existing poison count")
+	if not failed: print("PASS potion ready status and Venom prevention cue")
 
 func _test_sleepless_forges() -> void:
 	var game := Rules.new()
@@ -922,9 +1194,40 @@ func _test_drudge_horde() -> void:
 		and Rules.unit_attack(own.field[0]) == 3 and own.field[1].max_health == 4,
 		"Bonecrunch and the rally strengthen the air crew")
 
+func _test_neftet_swarms() -> void:
+	var deck := Catalog.recipe("Lost City of Neftet")
+	var angry := "angry_desert_phyntos_swarm"
+	var agitated := "agitated_desert_phyntos_swarm"
+	var channeller := "mu_miyah_channeller"
+	for key: String in [angry, agitated, channeller]:
+		check(deck.cards.count(key) == 2, "Neftet preset includes " + key)
+	var game := Rules.new()
+	game.start([deck, deck], false)
+	var own := game.sides[0]
+	var foe := game.sides[1]
+	own.mana.red = 7
+	own.hand = [angry, agitated, channeller]
+	foe.field[0] = _test_unit("guard", 1, 3)
+	for lane in 3:
+		check(game.apply(0, "play", 0, "own", lane) == "" and Rules.can_attack(own.field[lane]),
+			"Neftet summon can attack on entry in lane %d" % lane)
+	var opposing_health: int = foe.health
+	check(game.apply(0, "attack", -1, "none", 0) == "" and foe.health == opposing_health - 2
+		and foe.field[0].health == 3, "the Angry swarm rushes past an ordinary ground blocker")
+	game.apply(0, "end", -1, "none", -1)
+	foe.field[1] = _test_unit("green_wasp", 1, 3)
+	foe.field[2] = _test_unit("green_wasp", 1, 3)
+	var player_health: int = own.health
+	for lane in [1, 2]:
+		check(game.apply(1, "attack", -1, "none", lane) == "" and game.last_event.zone == "foe"
+			and foe.field[lane].health == 2 and own.health == player_health,
+			"Neftet summon blocks an opposing flyer in lane %d" % lane)
+
 func _test_graveyard_phases() -> void:
 	var grave := Catalog.Grave
 	var deck := Catalog.recipe(grave.GRAVE_DECK)
+	check(Catalog.creature_type("corrupted_pyre_oak") == "Golem" and Catalog.is_construct("corrupted_pyre_oak")
+		and not Catalog.is_artifact("corrupted_pyre_oak"), "Corrupted Pyre Oak is a Golem and counts as a Construct")
 	var game := Rules.new()
 	game.start([deck, deck], false)
 	var own := game.sides[0]
@@ -1370,11 +1673,11 @@ func _test_olthoi_hive() -> void:
 	var own: Dictionary = game.sides[0]
 	var foe: Dictionary = game.sides[1]
 	own.hand = ["olthoi_worker", "olthoi_gardener", "olthoi_warrior"]
-	own.mana.green = 5
+	own.mana.green = 7
 	check(game.apply(0, "play", 0, "own", 0) == "", "summon Hive Worker")
-	check(own.field[0].health == 4 and not own.field[0].ready, "Worker shares health with itself")
+	check(own.field[0].health == 3 and not own.field[0].ready, "Worker shares health with itself")
 	check(game.apply(0, "play", 0, "own", 1) == "", "summon Hive Gardener")
-	check(Rules.unit_attack(own.field[0]) == 2 and own.field[1].health == 4, "Worker and Gardener stat bonuses apply to each other")
+	check(Rules.unit_attack(own.field[0]) == 1 and own.field[1].health == 3, "Worker and Gardener stat bonuses apply to each other")
 	check(game.apply(0, "play", 0, "own", 2) == "", "summon Hive Warrior")
 	check(own.field.all(func(unit: Dictionary) -> bool: return unit.ready and "Haste" in Rules.unit_feats(unit)),
 		"all fresh Olthoi gain Haste when the Warrior arrives")
@@ -1398,13 +1701,18 @@ func _test_olthoi_hive() -> void:
 	own.mana.green = 10
 	for lane in [0, 1]:
 		check(game.apply(0, "play", 0, "own", lane) == "", "summon a Hive Needler")
-	check(game.apply(0, "attack", -1, "none", 2) == "" and foe.poison == 2, "two Needlers give another Olthoi Venom 2")
-	check(game.apply(0, "end", -1, "none", -1) == "" and game.apply(1, "end", -1, "none", -1) == "", "round advances")
+	check(game.apply(0, "attack", -1, "none", 2) == "" and foe.poison == 1, "Duplicate Needlers share one Venom bonus")
+	check(game.apply(0, "end", -1, "none", -1) == "", "pass to the opponent")
+	foe.hand = ["portal_recall"]
+	foe.mana.blue = 4
+	check(game.apply(1, "play", 0, "foe", 1) == "" and own.field[1] == null
+		and "Venom 1" in Rules.unit_feats(own.field[2]), "The remaining Needler still supplies Venom")
+	check(game.apply(1, "end", -1, "none", -1) == "", "round advances")
 	own.field[2] = null
 	own.field[0].health -= 1
 	own.mana.green = 6
-	check(game.apply(0, "play", 0, "own", 2) == "" and Rules.unit_attack(own.field[0]) == 4
-		and own.field[0].max_health == 5 and own.field[0].health == 4 and "Trample" in Rules.unit_feats(own.field[0]),
+	check(game.apply(0, "play", 0, "own", 2) == "" and Rules.unit_attack(own.field[0]) == 3
+		and own.field[0].max_health == 4 and own.field[0].health == 3 and "Trample" in Rules.unit_feats(own.field[0]),
 		"Queen shares +2/+2 and Trample while existing damage persists")
 
 func _test_battle_mechanics() -> void:
@@ -1461,6 +1769,44 @@ func _test_battle_mechanics() -> void:
 		and foe.health == 7 and foe.poison == Rules.POISON_LIMIT and "poison" in game.reason,
 		"ten poison counters win with the opponent still above zero health")
 
+func _test_airborne_blockers() -> void:
+	var game := Rules.new()
+	game.start([Catalog.recipe("Holtburg Wilds"), Catalog.recipe("Blackmire Venom")], false)
+	var own: Dictionary = game.sides[0]
+	var foe: Dictionary = game.sides[1]
+	own.field[0] = _test_unit("dire_champion_monouga", 8, 11)
+	foe.field[0] = _test_unit("gold_phyntos_wasp", 4, 5)
+	foe.field[0].ward = 2
+	check(game._damage_trade(own.field[0], foe.field[0]) == [4, 5, 1, true, false],
+		"The AI previews both strikes, Ward, and Breakthrough against an Airborne blocker")
+	check(game.apply(0, "attack", -1, "none", 0) == "" and game.last_event.zone == "foe"
+		and own.field[0].health == 7 and foe.field[0] == null
+		and game.last_event.trample == 1 and foe.health == Rules.STARTING_HEALTH - 1,
+		"A ground attacker and Airborne blocker trade damage, and excess Breakthrough hits the player")
+
+	own.field[1] = _test_unit("invading_iron_blade_phalanx", 1, 2)
+	foe.field[1] = _test_unit("blue_wasp", 1, 2)
+	check(game.apply(0, "attack", -1, "none", 1) == ""
+		and own.field[1].health == 1 and foe.field[1].health == 1, "Skyguard hits an Airborne blocker")
+
+	own.field[2] = _test_unit("guard", 3, 4)
+	foe.field[2] = _test_unit("red_phyntos_wasp", 2, 3)
+	own.hand = ["black_cloud_bow"]
+	own.mana.blue = 3
+	check(_play_and_equip(game, 0, 0, 2) and game.apply(0, "attack", -1, "none", 2) == ""
+		and own.field[2].health == 4 and foe.field[2] == null,
+		"Opening Blow from an equipped bow can defeat an Airborne blocker before it hits back")
+
+	own.field[2] = _test_unit("blue_wasp", 1, 2)
+	foe.field[2] = _test_unit("green_wasp", 1, 2)
+	check(game.apply(0, "attack", -1, "none", 2) == ""
+		and own.field[2].health == 1 and foe.field[2].health == 1, "Airborne summons can trade combat damage")
+
+	own.hand = ["force"]
+	own.mana.blue = 1
+	check(game.apply(0, "play", 0, "foe", 2) == "" and foe.field[2] == null,
+		"A direct spell can still damage an Airborne summon")
+
 func battle_mechanics_preview() -> void:
 	root.size = Vector2i(1360, 954)
 	root.content_scale_size = root.size
@@ -1492,7 +1838,18 @@ func battle_mechanics_preview() -> void:
 		and main.find_child("PoisonStatus", true, false) != null, "the HUD displays the poison from a flying attack")
 	await create_timer(.90).timeout
 	await screenshot("Siege-of-Dereth-Flying-and-Poison")
-	if not failed: print("PASS flying targets the hero in the live arena, poison HUD, and prepared counter cue")
+	own.field[0] = _test_unit("guard", 3, 4)
+	foe.field[0] = _test_unit("red_phyntos_wasp", 2, 3)
+	connection._publish()
+	main.find_child("OwnLane_0", true, false).pressed.emit()
+	var status := main.find_child("ActionStatus", true, false) as Label
+	check(not main._attack_hits_player() and "opposing summon" in status.text,
+		"The tabletop targets the Airborne blocker for a ground attack")
+	main.find_child("FoeLane_0", true, false).pressed.emit()
+	check(connection.view.effect.amount == 3 and connection.view.effect.counter == 2
+		and own.field[0].health == 2 and foe.field[0] == null,
+		"The tabletop receives combat damage from both the ground attacker and Airborne blocker")
+	if not failed: print("PASS flying targets the hero in the live arena, poison HUD, prepared counter, and Airborne blocks")
 
 func _test_legends() -> void:
 	var game := Rules.new()
@@ -2822,8 +3179,8 @@ func network(role: String, port: int, relay_target := "") -> void:
 		if not check(await until(func() -> bool: return connection.view.get("revision", 0) == 10), "guest Martine and War Magic reached host"): return
 		check(connection.view.effect.get("virindi_resonance", false) and connection.view.effect.amount == 5, "host resolves Martine's amplified damage")
 		var host_hand_size: int = connection.game.sides[0].hand.size()
-		connection.game.sides[0].field[0] = _test_unit("olthoi_warrior", 2, 3)
-		connection.game.sides[0].field[2] = _test_unit("olthoi_worker", 1, 3)
+		connection.game.sides[0].field[0] = _test_unit("olthoi_warrior", 2, 2)
+		connection.game.sides[0].field[2] = _test_unit("olthoi_worker", 0, 2)
 		connection.game.sides[1].hand = ["hastening", "portal_recall"]
 		connection.game.sides[1].mana = {"green": 0, "red": 4, "blue": 3}
 		connection._publish()
@@ -2885,7 +3242,7 @@ func network(role: String, port: int, relay_target := "") -> void:
 		check(connection.view.sides[1].enchantments == ["hastening"] and Rules.unit_attack(connection.view.sides[1].field[1]) == 6,
 			"guest sees the same aura and summon stats")
 		var worker: Dictionary = connection.view.sides[0].field[2]
-		check(worker.health == 4 and "Haste" in Rules.unit_feats(worker), "guest receives the hive's authoritative health and Haste")
+		check(worker.health == 3 and "Haste" in Rules.unit_feats(worker), "guest receives the hive's authoritative health and Haste")
 		connection.request("play", 0, "foe", 0)
 		if not check(await until(func() -> bool: return connection.view.revision == 12), "Portal Recall resolved"): return
 		check(connection.view.sides[0].field[0] == null and not connection.view.sides[0].has("hand"), "Recall preserves hand privacy")
@@ -3120,7 +3477,7 @@ func _test_frontier() -> void:
 	foe = game.sides[1]
 	own.mana = {"green": 0, "blue": 0, "red": 0, "violet": 11}
 	own.hand = ["ruuk_seer", "falatacot_missionary", "falatacot_crest"]
-	own.health = 17
+	own.health = Rules.STARTING_HEALTH
 	foe.field[0] = _test_unit("aun_warrior", 2, 3)
 	foe.field[1] = _test_unit("aun_windreave", 3, 3)
 	own.field[2] = _test_unit("ruuk_scamp", 1, 2)
@@ -3129,7 +3486,7 @@ func _test_frontier() -> void:
 	check(game.apply(0, "play", 0, "own", 1) == "" and foe.field[1].destructive_curse == 2,
 		"the Falatacot Missionary curses its lane")
 	check(_play_and_equip(game, 0, 0, 2) and game.apply(0, "attack", -1, "none", 2) == ""
-		and own.health == 18 and game.last_event.crest_healed, "the Crest heals its owner on attack")
+		and own.health == 21 and game.last_event.crest_healed == 1, "the Crest grants health above twenty on attack")
 
 func _test_chronicle() -> void:
 	var decks := [Catalog.recipe("Hoshino Must Die"), Catalog.recipe("The Book of Eibhil")]

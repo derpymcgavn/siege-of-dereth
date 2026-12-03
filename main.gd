@@ -174,8 +174,8 @@ func _apply_graphics(options: Dictionary) -> void:
 func _show_rules() -> void:
 	var rules := AcceptDialog.new()
 	rules.title = "How to play"
-	rules.dialog_text = "Establish one location per turn. Tap a ready source for mana. Your sources and summons ready at the start of your turn. Unspent mana empties when you end your turn. Cast with at least one mana of the card’s color.\n\nSummon into an empty friendly lane. Attack the opposing summon across that lane or hit the player if nothing blocks. Flying passes ground blockers. Flying and Reach can block flyers. Haste lets a summon attack immediately. First Strike can stop a blocker from striking back. Trample sends excess damage to the player. Deathtouch defeats a summon with any positive combat damage. Lifelink heals the damage dealer’s player. Damage to summons persists.\n\nVenom adds poison counters when a summon deals combat damage to a player, including through Trample. Lose at 10 poison, zero health, or when you cannot draw a card.\n\nEquipment enters its own row. Pay its Equip cost in mana of any color to attach or move it on your turn. A summon can carry multiple pieces. Equipment stays in play when its bearer leaves. Nullify Item Magic can destroy any opposing piece.\n\nWar Magic can hit a summon or a player. Enchantments persist. Devour All Magic prepares a counter for the opponent’s next eligible spell."
-	rules.dialog_text += "\n\nEach Olthoi with Hive shares its bonus with all of your Olthoi, including itself. Stat and Venom bonuses stack. When one leaves play, its bonus ends."
+	rules.dialog_text = "Establish one location per turn. Tap a ready source for mana. Your sources and summons ready at the start of your turn. Unspent mana empties when you end your turn. Cast with at least one mana of the card’s color.\n\nSummon into an empty friendly lane. Attack the opposing summon across that lane or hit the player if nothing blocks. A summon with Flying can block ground attackers. Blocking an attacker with Flying requires Flying or Reach. Once a block happens, both summons deal combat damage normally. Haste lets a summon attack immediately. First Strike can stop a blocker from striking back. Trample sends excess damage to the player. Deathtouch defeats a summon with any positive combat damage. Lifelink heals the damage dealer’s player. Damage to summons persists.\n\nVenom adds poison counters when a summon deals combat damage to a player, including through Trample. Lose at 10 poison, zero health, or when you cannot draw a card.\n\nEquipment enters its own row. Pay its Equip cost in mana of any color to attach or move it on your turn. A summon can carry multiple pieces. Equipment stays in play when its bearer leaves. Nullify Item Magic can destroy any opposing piece.\n\nWar Magic can hit a summon or a player. Enchantments persist. Devour All Magic prepares a counter for the opponent’s next eligible spell."
+	rules.dialog_text += "\n\nEach Olthoi with Hive shares its bonus with all of your Olthoi, including itself. Different cards can stack their gifts. Each card name contributes once while you control a copy."
 	rules.dialog_text += "\n\nGrave Rats can share a position with their own kind. Mill moves cards from a deck into its graveyard. Raise returns a nonlegendary Undead directly to an open position."
 	rules.dialog_text += "\n\nA Leyline Conduit costs 3 mana of any color. Tune it when played. Exhaust it to channel 2 mana of the chosen color."
 	rules.dialog_text = Catalog.display_mechanics(rules.dialog_text.replace("its Equip cost", "its Fit cost")
@@ -821,11 +821,12 @@ func _status_strip(parent: Node, side: Dictionary, enemy: bool) -> void:
 		face.tooltip_text += "\nLatest burials · " + ", ".join(graveyard.slice(-4).map(Catalog.card_name))
 	row.add_child(face)
 	var life := UI.label("%d HP" % side.health, 19, UI.GOLD, true)
+	life.name = "OpponentLifeTotal" if enemy else "PlayerLifeTotal"
 	life.custom_minimum_size.x = 53
 	life.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	row.add_child(life)
 	var poison: int = side.get("poison", 0)
-	if poison > 0 or side.get("prepared_dispel", false):
+	if poison > 0 or side.get("prepared_dispel", false) or side.get("poison_ward", false):
 		var effects := UI.row(identity, 4)
 		if poison > 0:
 			var venom := UI.badge("Poison %d/%d" % [poison, Rules.POISON_LIMIT], UI.MINT, TABLE_INK)
@@ -837,12 +838,18 @@ func _status_strip(parent: Node, side: Dictionary, enemy: bool) -> void:
 			dispel.name = "DispelStatus"
 			dispel.tooltip_text = "Devour All Magic will counter the next spell this player’s opponent casts."
 			effects.add_child(dispel)
+		if side.get("poison_ward", false):
+			var potion := UI.badge("Potion ready", UI.MINT, TABLE_INK)
+			potion.name = "PoisonWardStatus"
+			potion.tooltip_text = "Strong Dispel Potion prevents the poison counters from the next Venom hit."
+			effects.add_child(potion)
 	var health := ProgressBar.new()
 	health.name = "OpponentHealth" if enemy else "PlayerHealth"
-	health.max_value = Rules.MAX_HEALTH
-	var previous: float = health_bars.get(side.name, side.health)
+	var meter: Dictionary = health_bars.get(enemy, {"value": side.health, "peak": Rules.STARTING_HEALTH})
+	var previous: float = meter.value
+	health.max_value = maxf(meter.peak, side.health)
 	health.value = previous
-	health_bars[side.name] = side.health
+	health_bars[enemy] = {"value": side.health, "peak": health.max_value}
 	health.show_percentage = false
 	health.custom_minimum_size.y = 5
 	health.size_flags_vertical = SIZE_SHRINK_CENTER

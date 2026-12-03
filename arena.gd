@@ -19,6 +19,8 @@ const ACTORS := {
 	"elysa_legend": "elysa", "gaerlan_legend": "gaerlan",
 	"rebel": "rebel", "guard": "guard", "archer": "archer", "scout": "scout", "vanguard": "vanguard",
 	"cinder": "inferno", "frost": "ice-golem", "earth": "granite", "harbinger": "harbinger",
+	"angry_desert_phyntos_swarm": "desert_phyntos_swarm",
+	"agitated_desert_phyntos_swarm": "desert_phyntos_swarm",
 }
 const ELEMENT_INK := {"green": Color("#8ef591"), "blue": Color("#7ad6ff"), "red": Color("#ff9861"), "violet": Color("#c18dff")}
 
@@ -232,6 +234,10 @@ func sync(snapshot: Dictionary, match_generation: int) -> void:
 				if card.key == "abominable_snowman": height = 2.28
 				if Catalog.creature_type(card.key) == "K’nath": height = .90 if card.key == "knath_mother" else .64
 				if card.key == Catalog.Drudge.BALLOON: height = 2.5
+				match card.key:
+					"plate_armoredillo": height = 1.2
+					"hoary_mattekar": height = 1.85
+					"dire_champion_monouga": height = 2.45
 				var pawn := _actor(skin, seat, _location(seat, lane), height)
 				pawn.set_meta("card", card.key)
 				units[id] = pawn
@@ -791,6 +797,9 @@ func _animate(cue: Dictionary, previous: Dictionary, snapshot: Dictionary) -> vo
 						_burst(enemy_hero, ELEMENT_INK.green, "life", 10, .82)
 						_float_text(enemy_hero, "+%d poison" % int(cue.poison), ELEMENT_INK.green)
 					)
+				if cue.has("poison_prevented"):
+					_burst(enemy_hero, ELEMENT_INK.violet, "portal", 9, .72)
+					_float_text(enemy_hero, "Poison blocked", UI.PAPER)
 				if cue.has("lifelink"):
 					_float_text(hero, "+%d HP" % int(cue.lifelink), ELEMENT_INK.green)
 				if cue.has("blocker_lifelink"):
@@ -811,9 +820,9 @@ func _animate(cue: Dictionary, previous: Dictionary, snapshot: Dictionary) -> vo
 					_burst(attacker_point, color, "life", 8, .60)
 					_float_text(attacker_point, "+1/+1", color)
 				if cue.get("crest_healed", false):
-					_float_text(hero, "+1 HP", ELEMENT_INK.green)
+					_float_text(hero, "+%d HP" % int(cue.crest_healed), ELEMENT_INK.green)
 				if cue.get("staff_healed", false):
-					_float_text(hero, "+2 HP", ELEMENT_INK.green)
+					_float_text(hero, "+%d HP" % int(cue.staff_healed), ELEMENT_INK.green)
 				if cue.get("book_curse", false):
 					_float_text(end, "Cursed", ELEMENT_INK.violet)
 				if int(cue.get("milled", 0)) > 0:
@@ -867,6 +876,10 @@ func _animate(cue: Dictionary, previous: Dictionary, snapshot: Dictionary) -> vo
 					_glow_at(player, ELEMENT_INK.violet, 4.6, 1.0)
 			else:
 				_burst(hero, color, "portal", 8, .46)
+			if cue.get("chorizite_dispelled", false):
+				var target := _location(1 - seat, -1) + Vector3.UP
+				_burst(target, ELEMENT_INK.violet, "portal", 10, .68)
+				_float_text(target, "Counter cleared", UI.PAPER)
 			_sound("portal")
 		"heal", "boost", "rally", "artifact":
 			scene_label.text = title + " fitted" if cue.kind == "artifact" else title
@@ -895,6 +908,8 @@ func _animate(cue: Dictionary, previous: Dictionary, snapshot: Dictionary) -> vo
 				_float_text(end, result, flame)
 			elif cue.has("loot_found"):
 				_float_text(hero, Catalog.card_name(cue.loot_found), Color("#ffe6a6"))
+			elif cue.has("refitted"):
+				_aid_lanes(seat, [lane], color, "Refitted")
 			elif cue.has("chronicle_spell"):
 				match cue.chronicle_spell:
 					"wave":
@@ -905,6 +920,14 @@ func _animate(cue: Dictionary, previous: Dictionary, snapshot: Dictionary) -> vo
 						_aid_lanes(seat, cue.healed_lanes, color, "Healed")
 					"heal_player":
 						_float_text(hero, "+%d HP" % int(cue.amount), color)
+					"cleanse":
+						var notice := "+%d HP" % int(cue.amount)
+						if cue.cleansed > 0: notice += " · −%d poison" % int(cue.cleansed)
+						_float_text(hero, notice, ELEMENT_INK.green)
+					"poison_ward":
+						_float_text(hero, "Potion ready", ELEMENT_INK.violet)
+					"ward":
+						_aid_lanes(seat, cue.warded_lanes, color, "Ward %d" % int(cue.amount))
 					"mana":
 						_float_text(hero, "+%d mana" % int(cue.amount), color)
 					_:

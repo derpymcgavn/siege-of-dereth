@@ -1,6 +1,21 @@
 extends RefCounted
 
+const HEALTH_DRAUGHT := "health_draught"
+const DISPEL_POTION := "strong_dispel_potion"
+const CHORIZITE := "ground_chorizite"
+
 const CARDS := {
+  HEALTH_DRAUGHT: ["Health Draught", "green", "sorcery", 2, 2],
+  DISPEL_POTION: ["Strong Dispel Potion", "colorless", "sorcery", 2, 0],
+  CHORIZITE: ["Ground Chorizite", "colorless", "artifact", 2, 0, 0, ""],
+  "plate_armoredillo": ["Plate Armoredillo", "green", "unit", 5, 3, 8, ""],
+  "hoary_mattekar": ["Hoary Mattekar", "green", "unit", 6, 5, 9, "Trample"],
+  "dire_champion_monouga": ["Dire Champion Monouga", "green", "unit", 8, 7, 11, "Trample"],
+  "adjas_gift": ["Adja’s Gift", "green", "heal", 2, 4],
+  "adjas_intervention": ["Adja’s Intervention", "green", "sorcery", 3, 6],
+  "piercing_protection_other": ["Piercing Protection Other", "green", "sorcery", 2, 3],
+  "burun_ruuk_adherent": ["Burun Ruuk Adherent", "violet", "unit", 1, 0, 3, ""],
+  "burun_ruuk_shaman": ["Burun Ruuk Shaman", "violet", "unit", 2, 1, 2, ""],
   "hoshino_fortress": [
     "Hoshino’s Fortress",
     "violet",
@@ -24,6 +39,33 @@ const CARDS := {
     "red",
     "town",
     "Landmark"
+  ],
+  "angry_desert_phyntos_swarm": [
+    "Angry Desert Phyntos Swarm",
+    "red",
+    "unit",
+    2,
+    2,
+    1,
+    "Haste"
+  ],
+  "agitated_desert_phyntos_swarm": [
+    "Agitated Desert Phyntos Swarm",
+    "red",
+    "unit",
+    3,
+    1,
+    3,
+    "Haste"
+  ],
+  "mu_miyah_channeller": [
+    "Mu-miyah Channeller",
+    "red",
+    "unit",
+    2,
+    1,
+    3,
+    "Haste"
   ],
   "rytheran_legend": [
     "Lord Rytheran",
@@ -884,9 +926,9 @@ const CARDS := {
     "Olthoi Gardener",
     "green",
     "unit",
-    2,
-    2,
     3,
+    1,
+    2,
     ""
   ],
   "young_banderling": [
@@ -1245,8 +1287,8 @@ const CARDS := {
     "green",
     "unit",
     2,
+    1,
     2,
-    3,
     ""
   ],
   "banderling_raver": [
@@ -1316,7 +1358,7 @@ const CARDS := {
     "Mire Phyntos Wasp",
     "green",
     "unit",
-    2,
+    3,
     2,
     3,
     ""
@@ -2027,9 +2069,9 @@ const CARDS := {
     "Gold Phyntos Wasp",
     "green",
     "unit",
-    4,
-    4,
     5,
+    4,
+    4,
     "Trample"
   ],
   "jade_gromnie": [
@@ -2860,6 +2902,14 @@ const CARDS := {
 }
 
 const FAMILIES := {
+  "plate_armoredillo": "Armoredillo",
+  "hoary_mattekar": "Mattekar",
+  "dire_champion_monouga": "Monouga",
+  "burun_ruuk_adherent": "Burun",
+  "burun_ruuk_shaman": "Burun",
+  "angry_desert_phyntos_swarm": "Phyntos Wasp",
+  "agitated_desert_phyntos_swarm": "Phyntos Wasp",
+  "mu_miyah_channeller": "Mu-miyah",
   "rytheran_legend": "Undead",
   "aerfalle_legend": "Undead",
   "kresovus_legend": "Lugian",
@@ -3107,10 +3157,24 @@ const FAMILIES := {
 }
 
 const ARCS := {
+  HEALTH_DRAUGHT: "Alchemy",
+  DISPEL_POTION: "Alchemy",
+  CHORIZITE: "Alchemy",
+  "plate_armoredillo": "Dereth Bestiary",
+  "hoary_mattekar": "Dereth Bestiary",
+  "dire_champion_monouga": "Dereth Bestiary",
+  "adjas_gift": "Schools of Magic",
+  "adjas_intervention": "Schools of Magic",
+  "piercing_protection_other": "Schools of Magic",
+  "burun_ruuk_adherent": "Blackmire and the Burun",
+  "burun_ruuk_shaman": "Blackmire and the Burun",
   "hoshino_fortress": "Hoshino Must Die",
   "aerbax_citadel": "Aerbax and the Prodigals",
   "dereth_graveyard": "Dericost and the Book of Eibhil",
   "city_neftet": "Lost City of Neftet",
+  "angry_desert_phyntos_swarm": "Lost City of Neftet",
+  "agitated_desert_phyntos_swarm": "Lost City of Neftet",
+  "mu_miyah_channeller": "Lost City of Neftet",
   "rytheran_legend": "Dericost and the Book of Eibhil",
   "aerfalle_legend": "Dericost and the Book of Eibhil",
   "kresovus_legend": "Linvak Tukal",
@@ -3473,6 +3537,13 @@ const LEGENDS := {
 }
 
 const SPECIAL_TEXT := {
+  HEALTH_DRAUGHT: "Restore 2 health to your player and remove up to 2 of your poison counters.",
+  DISPEL_POTION: "Prepare a Chorizite potion. Prevent the poison counters from the next Venom hit. The hit still deals damage. Only one potion can be prepared.",
+  CHORIZITE: "When played, remove the opposing player’s prepared spell counter. If you removed one, draw a card.",
+  "plate_armoredillo": "On summon, this gains Ward 2.",
+  "adjas_intervention": "Restore 6 health to your player.",
+  "piercing_protection_other": "Give a friendly summon Ward 3.",
+  "burun_ruuk_shaman": "On summon, the opposing summon in this lane gets −1 attack until your next turn.",
   "spectral_bloodmage": "On summon, the opposing summon in this lane gets −1 attack until your next turn.",
   "spectral_voidmage": "On summon, the opposing summon in this lane gets −1 attack until your next turn.",
   "filinuvekta_hieromancer": "On summon, the opposing summon in this lane gets −1 attack until your next turn.",
@@ -3503,6 +3574,8 @@ const SPECIAL_TEXT := {
 }
 
 const SUMMON_EFFECTS := {
+  "plate_armoredillo": ["ward_self", 2],
+  "burun_ruuk_shaman": ["weaken", 1],
   "rytheran_legend": [
     "recover",
     1
@@ -3558,6 +3631,10 @@ const SUMMON_EFFECTS := {
 }
 
 const SORCERY_EFFECTS := {
+  HEALTH_DRAUGHT: ["cleanse", 2],
+  DISPEL_POTION: ["poison_ward", 0],
+  "adjas_intervention": ["heal_player", 6],
+  "piercing_protection_other": ["ward", 3],
   "acid_ring": [
     "wave",
     2

@@ -20,6 +20,12 @@ CORE_ARENA = {
     "corrupted_dread", "wight_captain", "wight_blade_sorcerer", "corrupted_pyre_oak", "deathtail",
     "grave_rat", "chicken", "rytherans_apprentice", "spectral_archer", "olthoi_worker", "olthoi_soldier",
     "card-item-ornate_bone_key", "mayor_of_frost_haven", "young_olthoi_queen", "guardian_lost_light",
+    "desert_phyntos_swarm", "mu_miyah_channeller",
+    "sparring_golem", "invading_copper_cog_squire", "invading_iron_blade_phalanx",
+    "wood_golem", "small_obsidian_golem", "copper_cog_craftsmaster",
+    "card-item-forge_sanctum_maul",
+    "card-item-health_draught", "card-item-strong_dispel_potion", "card-item-forge_kaytin_refit", "card-item-ground_chorizite",
+    "plate_armoredillo", "hoary_mattekar", "dire_champion_monouga", "burun_ruuk_adherent", "burun_ruuk_shaman",
 }
 
 

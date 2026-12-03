@@ -27,6 +27,9 @@ static func frame_for(card: String) -> String:
 	if Catalog.LEGENDS.has(card): return "legend"
 	if card in WEAPONS: return "weapon"
 	if card in ["heart_of_shadow", "book_of_eibhil"]: return "void"
+	if card in ["adjas_intervention", "piercing_protection_other"]: return "life"
+	if card == Catalog.Chronicle.HEALTH_DRAUGHT: return "life"
+	if card == Catalog.Chronicle.DISPEL_POTION: return "item"
 	match data[2]:
 		"damage": return "void" if data[1] == "violet" else "war"
 		"heal": return "life"
@@ -163,11 +166,15 @@ func _summary(data: Array) -> String:
 	if data[2] == "enchantment" and (key in Catalog.Forge.ENCHANTMENTS or key in Catalog.Drudge.ENCHANTMENTS):
 		return Catalog.rules_text(key).get_slice("\n", 0)
 	if data[2] == "unit" and (key in Catalog.Forge.SPECIAL_TEXT or key in Catalog.Drudge.SPECIAL_TEXT or key in Catalog.Grave.SPECIAL_TEXT):
-		var feats := " · ".join(Catalog.card_feats(key))
-		return (feats + "\n" + Catalog.SPECIAL_TEXT[key]).strip_edges()
+		var traits := Catalog.card_feats(key)
+		if Catalog.Forge.SPECIAL_TEXT.has(key) and Catalog.is_construct(key):
+			traits.push_front(Catalog.creature_type(key))
+		return (" · ".join(traits) + "\n" + Catalog.SPECIAL_TEXT[key]).strip_edges()
 	if key in Catalog.REED_MASKS:
 		return " · ".join(Catalog.card_feats(key)) + "\nReed Crew · +1 ATK per other role"
 	match key:
+		Catalog.Chronicle.DISPEL_POTION: return "The next Venom hit deals damage and adds no poison. Prepare one potion at a time."
+		Catalog.Forge.REFIT: return "Retire an equipped Construct costing 2 or less. Replace it with a Colossus from your deck or draw 2."
 		Catalog.ICE_TACHI: return "Fit 1 · +2 ATK · Opening Blow\nBind opposing summon on fit, once per turn."
 		"green_mire_directions": return "Find a Mosswart Mucker in your deck.\nIf none remain, draw 1."
 		Catalog.LOST_LIGHT_SWORD: return "Fit 1 · +2 / +2\nThree Fire Infusions grant Twin Blow."
@@ -195,7 +202,10 @@ func _summary(data: Array) -> String:
 			var feats := Catalog.card_feats(key)
 			if Catalog.LEGENDS.has(key):
 				return "\n".join([Catalog.LEGENDS[key][0], " · ".join(feats)]).strip_edges()
-			if Catalog.SPECIAL_TEXT.has(key) and feats.is_empty(): return Catalog.SPECIAL_TEXT[key]
+			if Catalog.SPECIAL_TEXT.has(key) and feats.is_empty():
+				if Catalog.Chronicle.SUMMON_EFFECTS.has(key):
+					return Catalog.creature_type(key) + "\n" + Catalog.SPECIAL_TEXT[key]
+				return Catalog.SPECIAL_TEXT[key]
 			var family := Catalog.creature_type(key)
 			return " · ".join(([family] + feats).filter(func(term: String) -> bool: return not term.is_empty()))
 		"town":
@@ -211,6 +221,7 @@ func _summary(data: Array) -> String:
 			if key == Catalog.CONDUIT: return "Choose a color. Channel for 2 mana of that color. First channel each turn gives your K’nath +1 ATK."
 			if not Catalog.is_equipment(key): return Catalog.SPECIAL_TEXT[key]
 			var stats := "Fit %d · +%d / +%d" % [Catalog.equip_cost(key), data[4], data[5]]
+			if key == Catalog.Forge.MAUL: return stats + " · Opening Blow\nAssembly · +1 ATK per other fitted piece."
 			if key == "book_of_eibhil": return stats + "\nCurse a surviving blocker. Mill 2 on player damage."
 			var feats := Catalog.card_feats(key)
 			if not feats.is_empty(): stats += " · " + " · ".join(feats)

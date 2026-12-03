@@ -6,15 +6,18 @@ const PRISM_DECK := "Prismwork Assembly"
 const ARRAY := "forge_singularity_array"
 const RELAY := "forge_inner_sea_relay"
 const SALVAGE := "forge_aetherium_salvage"
+const MAUL := "forge_sanctum_maul"
+const REFIT := "forge_kaytin_refit"
 
 const CARDS := {
+	REFIT: ["Kaytin’s Refit", "red", "sorcery", 2, 0],
 	ARRAY: ["New Singularity Array", "colorless", "artifact", 6, 0, 0, ""],
 	RELAY: ["Inner Sea Aetherium Relay", "blue", "town", "Landmark"],
 	SALVAGE: ["Recover the Aetherium", "blue", "sorcery", 5, 2],
 	"forge_iron_rivets": ["Iron Rivet Kit", "colorless", "artifact", 1, 0, 1, ""],
 	"forge_kierien_spear": ["Kierien Patrol Spear", "colorless", "artifact", 2, 1, 0, "Reach"],
 	"forge_pyreal_ram": ["Pyreal Forge Ram", "colorless", "artifact", 3, 2, 0, "Trample"],
-	"forge_sanctum_maul": ["Sanctum Maul", "colorless", "artifact", 5, 3, 1, "First Strike"],
+	MAUL: ["Sanctum Maul", "colorless", "artifact", 5, 2, 1, "First Strike"],
 	"forge_obsidian_cage": ["Obsidian Core Housing", "colorless", "artifact", 2, 0, 2, ""],
 	"forge_deepforge_treads": ["Deepforge Treads", "colorless", "artifact", 2, 0, 0, "Haste"],
 	"forge_copper_vambrace": ["Copper Cog Vambrace", "colorless", "artifact", 2, 0, 1, "Watchful"],
@@ -29,12 +32,18 @@ const CARDS := {
 	"forge_scrap_crucible": ["Pyreal Scrap Crucible", "colorless", "artifact", 3, 0, 0, ""],
 	"forge_sanctum_runner": ["Sanctum Runner", "colorless", "unit", 3, 2, 2, "Haste"],
 	"forge_pyreal_guard": ["Pyreal Foundry Guardian", "colorless", "unit", 4, 2, 5, "Watchful"],
-	"forge_golem_frame": ["Sanctum Colossus", "colorless", "unit", 5, 4, 4, "Trample"],
+	"forge_golem_frame": ["Sanctum Colossus", "colorless", "unit", 6, 5, 5, "Trample"],
 	"forge_knight_courier": ["Aetherium Courier", "colorless", "unit", 3, 2, 3, ""],
 	"forge_mote_keeper": ["Imprinting Mote Keeper", "colorless", "unit", 4, 2, 4, ""],
 	"forge_burial_golem": ["Burial Ground Reclaimer", "colorless", "unit", 3, 2, 3, ""],
 	"forge_copper_observer": ["Copper Cog Lookout", "colorless", "unit", 2, 1, 3, "Reach"],
 	"forge_aetherium_warden": ["Aetherium Gate Warden", "colorless", "unit", 4, 3, 5, ""],
+	"sparring_golem": ["Sparring Golem", "colorless", "unit", 0, 0, 1, ""],
+	"wood_golem": ["Wood Golem", "colorless", "unit", 0, 1, 1, ""],
+	"small_obsidian_golem": ["Small Obsidian Golem", "colorless", "unit", 0, 0, 1, ""],
+	"copper_cog_craftsmaster": ["Copper Cog Craftsmaster", "colorless", "unit", 2, 1, 2, ""],
+	"invading_copper_cog_squire": ["Invading Copper Cog Squire", "colorless", "unit", 1, 1, 2, ""],
+	"invading_iron_blade_phalanx": ["Invading Iron Blade Phalanx", "colorless", "unit", 2, 1, 2, "Reach"],
 	"forge_aun_oath": ["Oath of Timaru", "green", "enchantment", 3, 0],
 	"forge_lugian_bastion": ["Linvak Stone Discipline", "green", "enchantment", 2, 0],
 	"forge_mire_canopy": ["Green Mire Canopy", "green", "enchantment", 2, 0],
@@ -60,10 +69,12 @@ const CARDS := {
 	"forge_dericost_watcher": ["Dericost Skywatcher", "violet", "unit", 2, 1, 3, "Reach"],
 }
 
-const ASSEMBLY := ["forge_sanctum_runner", "forge_pyreal_guard", "forge_golem_frame", SALVAGE]
+const ASSEMBLY := ["forge_sanctum_runner", "forge_pyreal_guard", "forge_golem_frame", "invading_iron_blade_phalanx", MAUL, SALVAGE]
 const ARTIFACT_SUMMONS := [
 	"forge_sanctum_runner", "forge_pyreal_guard", "forge_golem_frame", "forge_knight_courier",
 	"forge_mote_keeper", "forge_burial_golem", "forge_copper_observer", "forge_aetherium_warden",
+	"sparring_golem", "invading_copper_cog_squire", "invading_iron_blade_phalanx",
+	"wood_golem", "small_obsidian_golem", "copper_cog_craftsmaster",
 ]
 const PRISMWORK := ["forge_knight_courier", "forge_aetherium_reservoir", "forge_menhir_calibrator"]
 const RELICS := [ARRAY, "forge_imprinting_mote", "forge_aetherium_reservoir", "forge_menhir_calibrator", "forge_scrap_crucible"]
@@ -72,6 +83,8 @@ const FAMILY := {
 	"forge_sanctum_runner": "Golem", "forge_pyreal_guard": "Golem",
 	"forge_golem_frame": "Golem", "forge_mote_keeper": "Golem", "forge_burial_golem": "Golem",
 	"forge_knight_courier": "Gear Knight", "forge_copper_observer": "Gear Knight", "forge_aetherium_warden": "Gear Knight",
+	"sparring_golem": "Golem", "invading_copper_cog_squire": "Gear Knight", "invading_iron_blade_phalanx": "Gear Knight",
+	"wood_golem": "Golem", "small_obsidian_golem": "Golem", "copper_cog_craftsmaster": "Gear Knight",
 	"forge_shadow_courier": "Shadow", "forge_shadow_bulwark": "Shadow",
 	"forge_timaru_channeler": "Tumerok", "forge_mire_venom": "Grievver",
 	"forge_hollow_iron": "Hollow Minion", "forge_dericost_watcher": "Undead",
@@ -89,9 +102,13 @@ const ENCHANTMENTS := {
 	"forge_falatacot_covenant": ["Falatacot", 1, "Lifelink"],
 }
 const SPECIAL_TEXT := {
+	REFIT: "Retire a friendly equipped Construct with a printed cost of 2 or less. Put a Sanctum Colossus from your deck into its lane, or draw two cards if none remain. Equipment stays in your artifact row.",
 	ARRAY: "Both sides’ locations, summons and enchantments are also artifacts while this is in play. Either player can pay a card’s required color with any mana.",
 	RELAY: "Tap for 1 blue mana. This location also counts as an artifact.",
 	SALVAGE: "Assembly — Draw two cards. Costs 1 less for each artifact you control. Requires at least 1 blue mana.",
+	MAUL: "Assembly — Costs 1 less for each artifact you control. The bearer gains +1 attack for each other piece of Equipment fitted to it.",
+	"small_obsidian_golem": "On summon, gain Ward 1 if you control another artifact.",
+	"copper_cog_craftsmaster": "Tap this ready summon to add 1 green mana instead of attacking.",
 	"forge_platinum_signet": "When fitted, give the bearer Ward 2.",
 	"forge_imprinting_mote": "When played, Reclaim the most recent friendly artifact in your graveyard that costs 2 mana or less, other than Imprinting Mote.",
 	"forge_aetherium_reservoir": "Prismwork — When played, give each friendly Construct Ward equal to the number of different mana colors used to pay for this.",
@@ -100,6 +117,7 @@ const SPECIAL_TEXT := {
 	"forge_sanctum_runner": "Assembly — Costs 1 less for each artifact you control.",
 	"forge_pyreal_guard": "Assembly — Costs 1 less for each artifact you control.",
 	"forge_golem_frame": "Assembly — Costs 1 less for each artifact you control.",
+	"invading_iron_blade_phalanx": "Assembly — Costs 1 less for each artifact you control.",
 	"forge_knight_courier": "Prismwork — When summoned, gain Ward equal to the number of different mana colors used to pay for this.",
 	"forge_mote_keeper": "When summoned, Reclaim the most recent friendly artifact in your graveyard that costs 2 mana or less, other than Imprinting Mote.",
 	"forge_burial_golem": "When this falls, Reclaim the most recent friendly artifact in your graveyard that costs 2 mana or less, other than Imprinting Mote.",
@@ -119,7 +137,7 @@ const SPECIAL_TEXT := {
 const VISUALS := {
 	ARRAY: "quiddity_orb", RELAY: "mayoi", SALVAGE: "aetherium_power_core",
 	"forge_iron_rivets": "aetherium_power_core", "forge_kierien_spear": "blessed_spear_of_the_mosswart_gods",
-	"forge_pyreal_ram": "tusked_axe", "forge_sanctum_maul": "singularity_axe",
+	"forge_pyreal_ram": "tusked_axe",
 	"forge_obsidian_cage": "heart_of_shadow", "forge_deepforge_treads": "o_yoroi_sandals",
 	"forge_copper_vambrace": "o_yoroi_gauntlets", "forge_sentinel_lens": "quiddity_orb",
 	"forge_singularity_etcher": "dericost_blade", "forge_platinum_signet": "ben_ten_crystal",

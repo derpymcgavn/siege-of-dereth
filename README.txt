@@ -74,7 +74,11 @@ in the pool. Thunder Chicken and Ben Ten's Tachi can gain Twin Blow.
 The Olthoi Brood has 30 Olthoi. Choose Try brood deck in its preset preview
 to play a practice duel with the complete deck before collecting it.
 Each Olthoi shares a Hive bonus with all your Olthoi, including itself.
-Stat and Venom bonuses stack. A bonus ends when its source leaves play.
+Different Hive gifts can stack. Copies of the same card share one gift
+until the last copy leaves play.
+Health Draught clears up to two poison counters. Strong Dispel Potion
+prevents the poison from the next Venom hit. Ground Chorizite clears a
+prepared enemy spell counter and draws a card when it clears one.
 Rats of the Graveyard includes 18 Grave Rats. Choose Try graveyard deck
 in its preset preview to play it immediately. Up to four Grave Rats can
 share a position, and each Rat adds attack to every other Rat pack.

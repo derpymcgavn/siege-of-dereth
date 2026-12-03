@@ -6,12 +6,12 @@ const Forge := Catalog.Forge
 const Drudge := Catalog.Drudge
 const Grave := Catalog.Grave
 const PHASE_ROUNDS := 2
-const MAX_HEALTH := 20
+const STARTING_HEALTH := 20
 const POISON_LIMIT := 10
 const SPELL_KINDS := ["damage", "heal", "boost", "rally", "sorcery", "enchantment"]
 const FOE_SORCERIES := ["portal_recall", "belly_of_lead", "weakening_curse", "destructive_curse", "drain_health", "imperil_other"]
 const CHRONICLE_FOE_SPELLS := ["wave", "weaken", "curse"]
-const CHRONICLE_GLOBAL_SPELLS := ["wave", "heal_all", "heal_player", "mana"]
+const CHRONICLE_GLOBAL_SPELLS := ["wave", "heal_all", "heal_player", "mana", "cleanse", "poison_ward"]
 const ARTIFACT_TARGETS := ["nullify_item_magic", "forge_unseat_core", "forge_fracture", "forge_unmake", "forge_unravel"]
 const ENCHANTMENT_TARGETS := ["nullify_creature_magic", "forge_unravel"]
 const CURSE_TURNS := 2
@@ -67,7 +67,8 @@ func start(decks: Array, guided_opening: bool, story_opponent := "") -> void:
 			player_name = "Challenger" if seat == 0 else Catalog.card_name(story_opponent)
 			avatar = "rebel" if seat == 0 else story_opponent
 		sides.append({
-			"name": player_name, "avatar": avatar, "health": MAX_HEALTH, "poison": 0, "prepared_dispel": false, "mana": _mana_pool(),
+			"name": player_name, "avatar": avatar, "health": STARTING_HEALTH, "poison": 0, "prepared_dispel": false, "mana": _mana_pool(),
+			"poison_ward": false,
 			"towns": [deck.home], "tapped_towns": [false], "played_town": false, "field": [null, null, null],
 			"hand": hand, "deck": stock, "fallen": [], "sealed": [], "night": false,
 			"martine_used": false, "enchantments": [], "equipment": [],
@@ -80,7 +81,7 @@ func snapshot(observer: int) -> Dictionary:
 		var side := sides[seat]
 		var limited := {
 			"name": side.name, "avatar": side.avatar, "health": side.health, "poison": side.poison,
-			"prepared_dispel": side.prepared_dispel, "mana": side.mana,
+			"prepared_dispel": side.prepared_dispel, "poison_ward": side.poison_ward, "mana": side.mana,
 			"towns": side.towns, "tapped_towns": side.tapped_towns, "played_town": side.played_town,
 			"field": side.field, "enchantments": side.enchantments, "equipment": side.equipment,
 			"hand_count": side.hand.size(), "deck_count": side.deck.size(),
@@ -101,6 +102,10 @@ static func card_reason(side: Dictionary, key: String, foe := {}) -> String:
 		return "A location has already been established this turn." if side.played_town else ""
 	if key == "devour_all_magic_other" and side.get("prepared_dispel", false):
 		return "You already have a counter prepared."
+	if key == Chronicle.DISPEL_POTION and side.get("poison_ward", false):
+		return "You already have a Dispel Potion prepared."
+	if key == Forge.REFIT and not side.field.any(_refit_target):
+		return "Fit Equipment to a friendly Construct with a printed cost of 2 or less first."
 	if key == "might_of_the_lugians" and side.field.count(null) == side.field.size():
 		return "Summon a friendly unit first."
 	if key == "scatter_feed" and _hatch_lane(side) == -1:
@@ -140,10 +145,10 @@ static func card_reason(side: Dictionary, key: String, foe := {}) -> String:
 			return "There are no opposing summons."
 		if action in ["strength", "armor"] and side.field.all(func(unit: Variant) -> bool: return unit == null):
 			return "Summon a friendly unit first."
+		if action == "ward" and not side.field.any(func(unit: Variant) -> bool: return _can_improve_ward(unit, Chronicle.SORCERY_EFFECTS[key][1])):
+			return "Choose a friendly summon with a weaker ward."
 		if action == "ready" and not side.field.any(_spent_this_turn):
 			return "Choose a summon that tapped this turn."
-		if action == "heal_player" and side.health == MAX_HEALTH:
-			return "Your player is already at full health."
 		if action == "heal_all" and not side.field.any(func(unit: Variant) -> bool: return unit != null and unit.health < unit.max_health):
 			return "Choose an injured friendly summon."
 	var heals := kind == "heal" or key == "regeneration_other"
@@ -166,6 +171,13 @@ static func plays_without_target(key: String) -> bool:
 static func _spent_this_turn(unit: Variant) -> bool:
 	return unit != null and not unit.ready and unit.get("attacked", false)
 
+static func _can_improve_ward(unit: Variant, amount: int) -> bool:
+	return unit != null and int(unit.get("ward", 0)) < amount
+
+static func _refit_target(unit: Variant) -> bool:
+	return unit != null and Catalog.is_construct(unit.key) and Catalog.CARDS[unit.key][3] <= 2 \
+		and not unit.get("equipment", []).is_empty()
+
 static func target_is_legal(own: Dictionary, foe: Dictionary, key: String, zone: String, lane: int) -> bool:
 	var kind: String = Catalog.CARDS[key][2]
 	if key == Catalog.CONDUIT: return zone == "conduit_color" and lane >= 0 and lane < Catalog.COLORS.size()
@@ -176,12 +188,14 @@ static func target_is_legal(own: Dictionary, foe: Dictionary, key: String, zone:
 		if zone == "foe_enchantment" and key in ENCHANTMENT_TARGETS: return lane < foe.enchantments.size()
 		return key in ARTIFACT_TARGETS and is_battlefield_artifact(foe, own, zone, lane)
 	if lane < 0 or lane > 2: return false
+	if key == Forge.REFIT: return zone == "own" and _refit_target(own.field[lane])
 	if key == "forge_stasis_lattice": return zone == "foe" and _stasis_target(foe.field[lane])
 	if key in Catalog.FIRE_INFUSIONS: return zone == "own" and not _infusion_blade(own.field[lane], key).is_empty()
 	if Chronicle.SORCERY_EFFECTS.has(key):
 		var action: String = Chronicle.SORCERY_EFFECTS[key][0]
 		if action in CHRONICLE_FOE_SPELLS: return zone == "foe" and foe.field[lane] != null
 		if zone != "own": return false
+		if action == "ward": return _can_improve_ward(own.field[lane], Chronicle.SORCERY_EFFECTS[key][1])
 		return _spent_this_turn(own.field[lane]) if action == "ready" else own.field[lane] != null
 	if kind == "damage" or key in FOE_SORCERIES:
 		return zone == "foe" and foe.field[lane] != null
@@ -472,12 +486,12 @@ func computer_action() -> Array:
 			if key == Grave.EYES and side.deck.size() > 1: value += 12
 			if key == Grave.HANDS and side.field.has(null) and not side.deck.is_empty(): value += 18
 			if key == "focusing_stone": value += 18
+			if key == Chronicle.CHORIZITE and foe.prepared_dispel: value += 30
 			if key == Catalog.CONDUIT: value += 16
 			if key == Forge.ARRAY: value += 12 + side.hand.count(Forge.SALVAGE) * 4
 			if key == Catalog.FEED_SACK: value += 10 if _hatch_lane(side) >= 0 else -12
 			if key == "forge_menhir_calibrator":
-				value = -1000 if side.poison == 0 and side.health == MAX_HEALTH \
-					else 7 + mini(side.poison, 2) * (30 if side.poison >= 7 else 10) + mini(MAX_HEALTH - side.health, 2) * 5
+				value = 7 + mini(side.poison, 2) * (30 if side.poison >= 7 else 10) + _life_gain_value(side, 2, 5)
 			if value > weight:
 				best = ["play", index, "none", -1]
 				if key == Catalog.CONDUIT: best = ["play", index, "conduit_color", _preferred_conduit_color(actual)]
@@ -516,7 +530,7 @@ func computer_action() -> Array:
 				weight = value
 		if key == "snow_pie":
 			var snowmen: Array = side.field.filter(func(unit: Variant) -> bool: return unit != null and _is_snowman(unit))
-			var value := mini(MAX_HEALTH - int(side.health), int(card[4])) * 5 + snowmen.size() * 7
+			var value := _life_gain_value(side, int(card[4]), 5) + snowmen.size() * 7
 			if value > 0 and value > weight:
 				best = ["play", index, "none", -1]
 				weight = value
@@ -572,7 +586,8 @@ func computer_action() -> Array:
 				var hasty: bool = card[6] == "Haste" or side.enchantments.any(
 					func(aura: String) -> bool: return Catalog.ENCHANTMENTS[aura][0] == Catalog.creature_type(key) and Catalog.ENCHANTMENTS[aura][2] == "Haste")
 				value = 28 + card[3] * 3 + (7 + unit_attack(enemy) if enemy != null else (8 if hasty else 0))
-				if key in Catalog.OLTHOI_HIVE: value += 7 + hive_members * 11
+				if key in Catalog.OLTHOI_HIVE and not _has_summon(side, key): value += 7 + hive_members * 11
+				if key == "small_obsidian_golem" and artifact_count(side, foe) > 0: value += 3
 				if key == "grave_rat" and ally != null and ally.ready: value += 5
 				if key == "rytherans_apprentice" and side.field.count(null) >= 2 and _raise_index(side) >= 0: value += 21
 				if key == "wight_blade_sorcerer" and side.night and side.field.count(null) >= 2 and _raise_index(side, 3) >= 0: value += 20
@@ -584,6 +599,8 @@ func computer_action() -> Array:
 				if key == "asheron_legend" and enemy != null and not enemy.has("skip_ready"): value += 10
 			if card[2] == "heal" and ally != null and ally.health < ally.max_health:
 				value = 12 + mini(card[4], ally.max_health - ally.health) * 5
+			if key == Forge.REFIT and not foe.prepared_dispel and _refit_target(ally):
+				value = 45 - unit_attack(ally) * 4 if "forge_golem_frame" in side.deck else 10 - unit_attack(ally) * 4
 			if card[2] == "boost" and ally != null and ally.ready:
 				value = 17 + card[4] * 2
 			if card[2] == "damage" and enemy != null and not foe.prepared_dispel:
@@ -605,7 +622,7 @@ func computer_action() -> Array:
 				value = 23 + (9 if enemy.health <= card[4] * CURSE_TURNS else 0)
 			if key == "drain_health" and enemy != null:
 				zone = "foe"
-				value = 16 + mini(card[4], MAX_HEALTH - side.health) * 4 + (16 if enemy.health <= card[4] else 0)
+				value = 16 + _life_gain_value(side, int(card[4]), 4) + (16 if enemy.health <= card[4] else 0)
 			if key == "imperil_other" and enemy != null and not enemy.has("imperil") and ally != null and ally.ready:
 				zone = "foe"
 				value = 13 + (25 if unit_attack(ally) < enemy.health and unit_attack(ally) + card[4] >= enemy.health else 0)
@@ -627,6 +644,8 @@ func computer_action() -> Array:
 			if equip_reason(side, index, lane) != "": continue
 			var card: Array = Catalog.CARDS[item.key]
 			var value: int = 28 + card[4] * 2 + card[5] + (5 if ally.ready else 0)
+			value += 4 * _equipment_count(ally, Forge.MAUL)
+			if item.key == Forge.MAUL: value += 4 * ally.get("equipment", []).size()
 			if item.key == "quiddity_orb" and side.deck.size() >= 2: value += 9
 			if item.key == "aetherium_power_core" and Catalog.creature_type(ally.key) == "Gear Knight": value += 8
 			if item.key == Catalog.LOST_LIGHT_SWORD and ally.key == Catalog.LOST_LIGHT_GUARDIAN: value += 10
@@ -666,7 +685,7 @@ func computer_action() -> Array:
 		var result := _damage_trade(unit, blocker)
 		if result[2] + _extra_attack_damage(unit) >= foe.health:
 			return ["attack", -1, "none", lane]
-		if result[2] > 0 and foe.poison + _venom(unit) >= POISON_LIMIT:
+		if result[2] > 0 and not foe.poison_ward and foe.poison + _venom(unit) >= POISON_LIMIT:
 			return ["attack", -1, "none", lane]
 		var survive: bool = result[3]
 		var kill: bool = not result[4]
@@ -688,7 +707,15 @@ static func _chronicle_spell_choice(key: String, side: Dictionary, foe: Dictiona
 			for ally: Variant in side.field:
 				if ally != null: value += mini(amount, ally.max_health - ally.health) * 5
 			return [value, "none", -1]
-		"heal_player": return [9 + mini(amount, MAX_HEALTH - side.health) * 4, "none", -1]
+		"heal_player": return [9 + _life_gain_value(side, amount, 4), "none", -1]
+		"cleanse":
+			var value := 9 + _life_gain_value(side, amount, 4) + mini(amount, side.poison) * (15 if side.poison >= 6 else 6)
+			return [value, "none", -1]
+		"poison_ward":
+			var threat := 0
+			for enemy: Variant in foe.field:
+				if enemy != null: threat = maxi(threat, _venom(enemy))
+			return [15 + threat * 5 + side.poison * 2 if threat > 0 else -1000, "none", -1]
 		"mana": return [16, "none", -1]
 	var zone := "foe" if action in CHRONICLE_FOE_SPELLS else "own"
 	var choice := [-1000, zone, -1]
@@ -699,11 +726,22 @@ static func _chronicle_spell_choice(key: String, side: Dictionary, foe: Dictiona
 		match action:
 			"strength": value = 19 + unit_attack(target) if target.ready else -1000
 			"armor": value = 18 + target.attack
+			"ward":
+				var enemy: Variant = foe.field[lane]
+				var ward_gain := amount - int(target.get("ward", 0))
+				value = 10 + ward_gain * 3
+				if enemy != null:
+					var damage := unit_attack(enemy)
+					value += 16 if damage >= target.health and damage < target.health + amount else mini(damage, ward_gain)
 			"ready": value = 25 + unit_attack(target) * 2
 			"weaken": value = 16 + mini(unit_attack(target), amount) * 5 if not target.has("weakening") else -1000
 			"curse": value = 28 if not target.has("destructive_curse") else -1000
 		if value > choice[0]: choice = [value, zone, lane]
 	return choice
+
+static func _life_gain_value(side: Dictionary, amount: int, urgency: int) -> int:
+	var below_start := mini(amount, maxi(0, STARTING_HEALTH - int(side.health)))
+	return amount + below_start * (urgency - 1)
 
 static func _available_mana_taps(side: Dictionary) -> Array[Dictionary]:
 	var taps: Array[Dictionary] = []
@@ -883,8 +921,10 @@ func _play(side: Dictionary, foe: Dictionary, index: int, zone: String, lane: in
 			_note("%s rallied every friendly unit." % side.name)
 		"heal":
 			var unit: Dictionary = side.field[lane]
-			unit.health = mini(unit.max_health, unit.health + card[4])
-			_note("%s restored health to %s." % [side.name, Catalog.card_name(unit.key)])
+			var restored := mini(card[4], unit.max_health - unit.health)
+			unit.health += restored
+			event.amount = restored
+			_note("%s restored %d health to %s." % [side.name, restored, Catalog.card_name(unit.key)])
 		"boost":
 			var unit: Dictionary = side.field[lane]
 			unit.attack += card[4]
@@ -910,6 +950,14 @@ func _play(side: Dictionary, foe: Dictionary, index: int, zone: String, lane: in
 				Grave.TOKEN:
 					_mill(side, 1)
 					_mill(foe, 1)
+				Chronicle.CHORIZITE:
+					if foe.prepared_dispel:
+						foe.prepared_dispel = false
+						event.chorizite_dispelled = true
+						if not side.deck.is_empty():
+							side.hand.append(side.deck.pop_front())
+							event.drawn = 1
+						_note("Ground Chorizite removed %s’s prepared counter." % foe.name)
 				"forge_imprinting_mote": _reclaim_artifact(side, event)
 				"forge_aetherium_reservoir":
 					for position in side.field.size():
@@ -1129,6 +1177,8 @@ func _on_summon(side: Dictionary, foe: Dictionary, lane: int, event: Dictionary)
 	if key in [Catalog.COLONEL, "farmer_pogget"]:
 		_hatch_chickens(side, 1 + int(event.get("confluence", false)), event)
 	match key:
+		"small_obsidian_golem":
+			if artifact_count(side, foe) > 1: _ward_lane(side, lane, 1, event)
 		Grave.JESTER:
 			_wager(side, foe, key, lane, event)
 		"pyre_skeleton":
@@ -1281,6 +1331,8 @@ func _chronicle_summon(side: Dictionary, foe: Dictionary, lane: int, key: String
 				side.hand.append(side.deck.pop_front())
 		"healing":
 			_heal_allies(side, amount, event, lane)
+		"ward_self":
+			_ward_lane(side, lane, amount, event)
 		"augment", "lord_rally":
 			var family := Catalog.creature_type(key)
 			event.augmented = []
@@ -1339,6 +1391,22 @@ func _play_sorcery(side: Dictionary, foe: Dictionary, key: String, lane: int, ev
 	var card: Array = Catalog.CARDS[key]
 	var amount := int(card[4]) if card.size() > 4 else 0
 	match key:
+		Forge.REFIT:
+			var retired: Dictionary = side.field[lane]
+			retired.health = 0
+			_remove_fallen(side, lane, event)
+			var replacement := "forge_golem_frame"
+			var stock: int = side.deck.find(replacement)
+			if stock >= 0:
+				side.deck.remove_at(stock)
+				_put_summon(side, lane, replacement)
+				event.refitted = replacement
+				_note("Kaytin refitted %s into a Sanctum Colossus." % Catalog.card_name(retired.key))
+			else:
+				var drawn := mini(2, side.deck.size())
+				for _draw in drawn: side.hand.append(side.deck.pop_front())
+				event.drawn = drawn
+				_note("Kaytin salvaged %s. %s drew %d cards." % [Catalog.card_name(retired.key), side.name, drawn])
 		Grave.BONES:
 			event.milled = _mill(side, 2)
 			if night: _raise_latest(side, 3, event)
@@ -1384,9 +1452,8 @@ func _play_sorcery(side: Dictionary, foe: Dictionary, key: String, lane: int, ev
 				_snowflake_draw(side, event)
 			_note("%s rolled a Huge Snowball through the opposing summons." % side.name)
 		"snow_pie":
-			var before: int = side.health
 			_heal_player(side, amount)
-			event.restored = int(side.health) - before
+			event.restored = amount
 			_ward_snowmen(side, event)
 			_note("Snow Pie restored %d health to %s." % [event.restored, side.name])
 		"devour_all_magic_other":
@@ -1536,6 +1603,8 @@ func _play_chronicle_spell(side: Dictionary, foe: Dictionary, key: String, lane:
 		"armor":
 			side.field[lane].health += amount
 			side.field[lane].max_health += amount
+		"ward":
+			_ward_lane(side, lane, amount, event)
 		"ready":
 			_ready_unit(side.field[lane])
 		"weaken":
@@ -1546,6 +1615,12 @@ func _play_chronicle_spell(side: Dictionary, foe: Dictionary, key: String, lane:
 			_heal_allies(side, amount, event)
 		"heal_player":
 			_heal_player(side, amount)
+		"cleanse":
+			_heal_player(side, amount)
+			event.cleansed = mini(amount, side.poison)
+			side.poison -= event.cleansed
+		"poison_ward":
+			side.poison_ward = true
 		"mana":
 			side.mana[Catalog.CARDS[key][1]] += amount
 	event.amount = amount
@@ -1574,7 +1649,7 @@ func _heal_allies(side: Dictionary, amount: int, event: Dictionary, skip := -1) 
 		event.healed_lanes.append(index)
 
 static func _heal_player(side: Dictionary, amount: int) -> void:
-	side.health = mini(MAX_HEALTH, side.health + amount)
+	side.health += amount
 
 func _mill(side: Dictionary, amount: int) -> int:
 	var removed := mini(amount, side.deck.size())
@@ -1696,19 +1771,20 @@ static func _deal_unit_damage(unit: Dictionary, amount: int) -> int:
 func _attack(side: Dictionary, foe: Dictionary, lane: int, event: Dictionary) -> void:
 	var attacker: Dictionary = side.field[lane]
 	var blocker: Variant = lane_blocker(attacker, foe.field[lane])
+	var attacker_feats := unit_feats(attacker)
 	event.zone = "face" if blocker == null else "foe"
-	event.flying = "Flying" in unit_feats(attacker)
-	event.watchful = "Watchful" in unit_feats(attacker)
+	event.flying = "Flying" in attacker_feats
+	event.watchful = "Watchful" in attacker_feats
 	if event.watchful:
 		attacker.attacked = true
 		attacker.watchful_spent = true
 	else:
 		_spend_unit(attacker)
 	var crests := _equipment_count(attacker, "falatacot_crest")
-	if crests > 0 and side.health < MAX_HEALTH:
+	if crests > 0:
 		_heal_player(side, crests)
-		event.crest_healed = true
-		_note("Crest of the Falatacot Lords restored 1 health to %s." % side.name)
+		event.crest_healed = crests
+		_note("Crest of the Falatacot Lords restored %d health to %s." % [crests, side.name])
 	if attacker.key == "shadow_lieutenant" or (attacker.key == "forge_shadow_courier" and not attacker.get("equipment", []).is_empty()):
 		event.shadow_rally = []
 		for index in side.field.size():
@@ -1758,15 +1834,21 @@ func _attack(side: Dictionary, foe: Dictionary, lane: int, event: Dictionary) ->
 	if attacker.key == "rooster" and event.trample > 0 and winner < 0: _hatch_chickens(side, 1, event)
 	_after_equipped_attack(attacker, blocker, event)
 	var staffs := _equipment_count(attacker, "staff_of_aerfalle")
-	if staffs > 0 and blocker.health <= 0 and attacker.health > 0 and side.health < MAX_HEALTH:
-		_heal_player(side, 2 * staffs)
-		event.staff_healed = true
-		_note("Staff of Aerfalle restored health to %s." % side.name)
+	if staffs > 0 and blocker.health <= 0 and attacker.health > 0:
+		var restored := 2 * staffs
+		_heal_player(side, restored)
+		event.staff_healed = restored
+		_note("Staff of Aerfalle restored %d health to %s." % [restored, side.name])
 	if event.trample > 0:
 		_note("Trample dealt %d damage to %s." % [event.trample, foe.name])
 
 func _combat_face(foe: Dictionary, attacker: Dictionary, damage: int, bonus: int, event: Dictionary) -> void:
 	var venom := _venom(attacker) if damage > 0 else 0
+	if venom > 0 and foe.poison_ward:
+		foe.poison_ward = false
+		event.poison_prevented = venom
+		_note("%s’s Dispel Potion prevented %d poison." % [foe.name, venom])
+		venom = 0
 	var books := _equipment_count(attacker, "book_of_eibhil")
 	if damage > 0 and books > 0: event.milled = int(event.get("milled", 0)) + _mill(foe, 2 * books)
 	if venom > 0:
@@ -1778,11 +1860,10 @@ func _combat_face(foe: Dictionary, attacker: Dictionary, damage: int, bonus: int
 		_finish(turn, "%s fell to poison." % foe.name)
 
 func _combat_heal(side: Dictionary, unit: Dictionary, damage: int, event: Dictionary, cue: String) -> void:
-	var restored := mini(MAX_HEALTH - side.health, damage)
-	if restored <= 0 or "Lifelink" not in unit_feats(unit): return
-	_heal_player(side, restored)
-	event[cue] = int(event.get(cue, 0)) + restored
-	_note("%s’s Lifelink restored %d health to %s." % [Catalog.card_name(unit.key), restored, side.name])
+	if damage <= 0 or "Lifelink" not in unit_feats(unit): return
+	_heal_player(side, damage)
+	event[cue] = int(event.get(cue, 0)) + damage
+	_note("%s’s Lifelink restored %d health to %s." % [Catalog.card_name(unit.key), damage, side.name])
 
 static func _venom(unit: Dictionary) -> int:
 	var total := 0
@@ -1867,13 +1948,15 @@ static func _equipment_count(unit: Dictionary, key: String) -> int:
 
 static func unit_attack(unit: Dictionary) -> int:
 	var fire_attack := 0
-	for item: Dictionary in unit.get("equipment", []):
+	var held: Array = unit.get("equipment", [])
+	for item: Dictionary in held:
 		if "red_fire_infusion" in item.get("fire_infusions", []): fire_attack += 1
+	var maul_attack := _equipment_count(unit, Forge.MAUL) * maxi(0, held.size() - 1)
 	var night_attack: int = Grave.NIGHT_ATTACK.get(unit.key, 0) if unit.get("night", false) else 0
 	return maxi(0, int(unit.attack) + int(unit.get("enchantment_attack", 0)) + int(unit.get("turn_attack", 0))
 		+ int(unit.get("hive_attack", 0)) + int(unit.get("pack_attack", 0)) + int(_is_tempered(unit))
 		+ int(unit.get("leyfed", false)) + int(unit.get("flock_attack", 0))
-		+ int(unit.get("mayor_attack", 0)) + int(unit.get("crew_attack", 0)) + fire_attack + night_attack - int(unit.get("weakening", 0)))
+		+ int(unit.get("mayor_attack", 0)) + int(unit.get("crew_attack", 0)) + fire_attack + maul_attack + night_attack - int(unit.get("weakening", 0)))
 
 static func _is_tempered(unit: Dictionary) -> bool:
 	return not unit.get("equipment", []).is_empty() and unit.key in Catalog.TEMPERED_GOLEMS
@@ -1958,6 +2041,7 @@ static func unit_feats(unit: Dictionary, include_hive := true) -> Array[String]:
 func _refresh_olthoi_hive(side: Dictionary, event: Dictionary) -> void:
 	while true:
 		var members: Array[int] = []
+		var sources := {}
 		var feats: Array[String] = []
 		var extra_attack := 0
 		var extra_health := 0
@@ -1966,6 +2050,8 @@ func _refresh_olthoi_hive(side: Dictionary, event: Dictionary) -> void:
 			var unit: Variant = side.field[lane]
 			if unit == null or unit.key not in Catalog.OLTHOI_HIVE: continue
 			members.append(lane)
+			if sources.has(unit.key): continue
+			sources[unit.key] = true
 			var gift: Array = Catalog.OLTHOI_HIVE[unit.key]
 			extra_attack += int(gift[0])
 			extra_health += int(gift[1])
