@@ -101,8 +101,9 @@ async function setupCaptcha() {
       document.head.append(script);
     });
   }
-  await new Promise(resolve => window.turnstile.ready(resolve));
-  captchaWidget = window.turnstile.render(captchaMount, { sitekey: accountOptions.captchaSiteKey, action: "account" });
+  if (captchaWidget === null) {
+    captchaWidget = window.turnstile.render(captchaMount, { sitekey: accountOptions.captchaSiteKey, action: "account" });
+  }
 }
 
 function captcha() {
