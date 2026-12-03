@@ -33,7 +33,7 @@ var available_cards: Dictionary = {}
 var card_inspector: Control
 var preset_preview: ColorRect
 
-func configure(deck_store: RefCounted, play_callback: Callable, inspector: Control) -> void:
+func configure(deck_store: RefCounted, play_callback: Callable, inspector: Control, account_decks := Callable()) -> void:
 	store = deck_store
 	play_solo = play_callback
 	card_inspector = inspector
@@ -49,7 +49,8 @@ func configure(deck_store: RefCounted, play_callback: Callable, inspector: Contr
 	collection_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	collection_header.add_child(collection_title)
 	var owned_designs: int = store.collection.owned.size() if store.collection != null else Catalog.CARDS.size()
-	collection_header.add_child(UI.badge("%d / %d owned" % [owned_designs, Catalog.CARDS.size()], UI.MUTED, UI.INK))
+	var collection_status := "Admin · All collectible cards" if store.admin_collection else "%d / %d owned" % [owned_designs, Catalog.CARDS.size()]
+	collection_header.add_child(UI.badge(collection_status, UI.MUTED, UI.INK))
 	collection.add_child(UI.label("Click to add a copy. Right-click or focus a card and press I to inspect.", 14, UI.MUTED))
 	var fields := UI.row(collection)
 	filter = LineEdit.new()
@@ -95,7 +96,14 @@ func configure(deck_store: RefCounted, play_callback: Callable, inspector: Contr
 
 	var editing := UI.panel(split)
 	editing.custom_minimum_size.x = 330
-	editing.add_child(UI.label("Your deck", 27, UI.PAPER, true))
+	var deck_header := UI.row(editing, 8)
+	var deck_title := UI.label("Your deck", 27, UI.PAPER, true)
+	deck_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	deck_header.add_child(deck_title)
+	if account_decks.is_valid():
+		var library := UI.button("Account decks", account_decks)
+		library.name = "AccountDecksButton"
+		deck_header.add_child(library)
 	deck_menu = OptionButton.new()
 	deck_menu.name = "SavedDecks"
 	editing.add_child(deck_menu)
@@ -434,7 +442,7 @@ func _refresh_collection_counts() -> void:
 		var in_deck: int = store.current().cards.count(key)
 		tile.disabled = store.current().cards.size() >= Catalog.DECK_SIZE or in_deck >= held
 		tile.set_count(in_deck)
-		if store.collection != null:
+		if store.collection != null and not store.admin_collection:
 			if key == "grave_rat":
 				var status := "%d in deck · Any number" % in_deck if held > 0 else "Locked · Defeat Lord Rytheran"
 				tile.copies.text = status
@@ -453,7 +461,11 @@ func _update_count() -> void:
 	mana_label.text = "%d locations" % sources
 	play_button.disabled = not store.can_play(deck)
 	count_label.add_theme_color_override("font_color", UI.GOLD if play_button.disabled else UI.MINT)
-	save_label.text = "Could not save; edits are available for this session." if store.save_failed else "Decks are saved on this device."
+	save_label.text = "Decks are saved on this device."
+	if store.save_failed:
+		save_label.text = "Could not save; edits are available for this session."
+	elif Catalog.valid_deck(deck) and not store.can_play(deck):
+		save_label.text = "Unlock the missing cards on this device to play this deck."
 
 func _type_group(kind: String) -> int:
 	if kind == "town": return 1

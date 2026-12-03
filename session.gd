@@ -27,6 +27,7 @@ var relay_url := ""
 var invite := ""
 var account_token := ""
 var browser_account := false
+var online_chat_enabled := true
 var official_score := false
 var reported := false
 
@@ -134,7 +135,7 @@ func _open_relay(deck: Dictionary, url: String, code: String, site: String, list
 		return
 	_stop()
 	var token := account_token if url == OFFICIAL_RELAY else ""
-	var error := relay.connect_room(url, code, token, listed, site)
+	var error := relay.connect_room(url, code, token, listed, site, online_chat_enabled)
 	if error != OK:
 		_set_message("Could not open the relay. " + error_string(error))
 		return

@@ -4,7 +4,9 @@ param(
     [string]$CaddyDirectory = 'C:\GGPrix-HTTPS-win-x64',
     [ValidatePattern('^v\d+\.\d+\.\d+(?:-[a-z0-9.]+)?$')]
     [string]$ReleaseTag = 'v0.4.0',
-    [switch]$Browser
+    [switch]$Browser,
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{2,19}$')]
+    [string]$AdminAccount
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,6 +26,15 @@ $stage = Join-Path $HostDirectory "$tag-$id"
 $data = Join-Path $HostDirectory 'data'
 $assetName = "Siege-of-Dereth-$tag-Relay-Windows-x64.zip"
 $assetUrl = "https://github.com/$repo/releases/download/$tag/$assetName"
+
+if ($AdminAccount) {
+    $scoreboard = Join-Path $data 'scoreboard.json'
+    if (-not (Test-Path -LiteralPath $scoreboard -PathType Leaf)) { throw 'Create the Siege player account before granting admin access.' }
+    $profiles = [IO.File]::ReadAllText($scoreboard) | ConvertFrom-Json
+    $match = @($profiles | Where-Object { $_.Name -ieq $AdminAccount })
+    if ($match.Count -ne 1) { throw "The Siege player account '$AdminAccount' must already exist." }
+    $AdminAccount = $match[0].Name
+}
 
 $task = Get-ScheduledTask -TaskName $taskName
 if ($task.Principal.UserId -notin @('LOCALSERVICE','LOCAL SERVICE','NT AUTHORITY\LOCAL SERVICE','S-1-5-19')) {
@@ -86,12 +97,30 @@ if ($LASTEXITCODE) { throw 'Could not protect the account data directory.' }
 $action = New-ScheduledTaskAction -Execute $relay -WorkingDirectory $stage -Argument ('--urls http://127.0.0.1:8050 --siege_data "{0}"' -f $data)
 $changedTask = $false
 $changedConfig = $false
+$changedAdmin = $false
+$adminFile = Join-Path $data 'admin-account.txt'
+$adminPending = "$adminFile.pending-$id"
+$adminBackup = "$adminFile.before-$id"
+if ($AdminAccount) {
+    if (Test-Path -LiteralPath $adminFile) {
+        $item = Get-Item -LiteralPath $adminFile -Force
+        if ($item.PSIsContainer -or $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+            throw 'Invalid admin assignment file.'
+        }
+    }
+    [IO.File]::WriteAllText($adminPending, $AdminAccount)
+}
 try {
     if ((Get-FileHash -LiteralPath $config -Algorithm SHA256).Hash -cne $originalHash) {
         throw 'The Caddyfile changed during staging.'
     }
     Stop-ScheduledTask -TaskName $taskName
     $changedTask = $true
+    if ($AdminAccount) {
+        if (Test-Path -LiteralPath $adminFile -PathType Leaf) { [IO.File]::Replace($adminPending, $adminFile, $adminBackup) }
+        else { [IO.File]::Move($adminPending, $adminFile) }
+        $changedAdmin = $true
+    }
     Set-ScheduledTask -TaskName $taskName -Action $action | Out-Null
     Start-ScheduledTask -TaskName $taskName
     $started = $false
@@ -120,6 +149,13 @@ try {
         if (-not $ready.ready -or $page.StatusCode -ne 200 -or -not $identity.PSObject.Properties['username']) {
             throw 'The public browser game or account endpoint did not respond.'
         }
+        $build = Join-Path $stage 'wwwroot/play/build-version.txt'
+        if ((Test-Path -LiteralPath $build -PathType Leaf) -and $ready.version -cne [IO.File]::ReadAllText($build).Trim()) {
+            throw 'The public site is serving a different browser build.'
+        }
+        if ($AdminAccount -and -not $identity.PSObject.Properties['admin']) {
+            throw 'The public relay does not support account roles.'
+        }
     }
 } catch {
     if ($changedConfig) {
@@ -128,6 +164,10 @@ try {
     }
     if ($changedTask) {
         Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+        if ($changedAdmin) {
+            if (Test-Path -LiteralPath $adminBackup -PathType Leaf) { [IO.File]::Copy($adminBackup, $adminFile, $true) }
+            else { Remove-Item -LiteralPath $adminFile }
+        }
         Set-ScheduledTask -TaskName $taskName -Action $previousAction | Out-Null
         Start-ScheduledTask -TaskName $taskName
     }
@@ -135,3 +175,4 @@ try {
 }
 Write-Host 'Siege portal installed. Verify https://siege.derptide.net/'
 if ($Browser) { Write-Host 'Browser play is live at https://siege.derptide.net/play/' }
+if ($AdminAccount) { Write-Host "Admin collection assigned to $AdminAccount. Sign in to use every collectible card." }

@@ -110,6 +110,7 @@ func restore(existing_decks: Array) -> void:
 		_load(stored)
 		return
 	for deck: Dictionary in [Catalog.starter("Elysa")] + existing_decks:
+		if deck.get("from_account") == true: continue
 		var counts := counts_for(deck)
 		for key: String in counts:
 			owned[key] = maxi(count(key), counts[key])

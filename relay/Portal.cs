@@ -43,10 +43,16 @@ internal static partial class Portal
             options.AddPolicy("feedback", context =>
                 RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "local",
                     _ => new FixedWindowRateLimiterOptions { PermitLimit = 12, Window = TimeSpan.FromMinutes(1) }));
+            options.AddPolicy("friends", context =>
+                RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "local",
+                    _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1) }));
+            options.AddPolicy("player-saves", context =>
+                RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "local",
+                    _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) }));
         });
     }
 
-    internal static void Map(WebApplication app, Accounts accounts, DuelRooms rooms)
+    internal static void Map(WebApplication app, Accounts accounts, DuelRooms rooms, PlayerSaves saves)
     {
         var security = app.Services.GetRequiredService<AccountSecurity>();
         app.UseForwardedHeaders();
@@ -112,7 +118,7 @@ internal static partial class Portal
         app.MapGet("/api/me", (HttpContext context) =>
         {
             var username = accounts.Identify(Token(context));
-            return Results.Ok(new { username, recoveryEmailVerified = accounts.HasRecoveryEmail(username) });
+            return Results.Ok(new { username, admin = accounts.IsAdmin(username), recoveryEmailVerified = accounts.HasRecoveryEmail(username) });
         });
         app.MapPost("/api/register", async (HttpContext context, Credentials input) =>
         {
@@ -133,7 +139,7 @@ internal static partial class Portal
                 accounts.SignIn(input.Username!, input.Password!) is not { } token)
                 return Error("Username or password was not accepted.", 401);
             var username = accounts.Identify(token);
-            if (input.Client == "game") return Results.Ok(new { username, token });
+            if (input.Client == "game") return Results.Ok(new { username, token, admin = accounts.IsAdmin(username) });
             SetBrowserSession(context, accounts, token);
             return Results.Ok(new { username });
         }).RequireRateLimiting("account");
@@ -145,6 +151,7 @@ internal static partial class Portal
             return Results.NoContent();
         });
         MapAccountFeatures(app, accounts, security);
+        MapPlayerSaves(app, accounts, saves);
     }
 
     private static void SetBrowserSession(HttpContext context, Accounts accounts, string token)

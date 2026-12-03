@@ -3,6 +3,7 @@ internal static partial class Portal
     private sealed record EmailRequest(string? Email, string? Password, string? Captcha);
     private sealed record CodeRequest(string? Code, string? Password);
     private sealed record ReviewRequest(string? Opponent, int Stars, string? Comment);
+    private sealed record FriendRequest(string? Username, string? Action);
 
     private static IResult CaptchaError() => Error("Complete the CAPTCHA and try again.", 403);
 
@@ -54,11 +55,23 @@ internal static partial class Portal
         {
             if (!AccountRequest(context, app.Environment)) return Error("Open the official HTTPS site.", 403);
             return accounts.RedeemGameCode(input.Code ?? "") is { } game
-                ? Results.Ok(new { username = game.Name, token = game.Token })
+                ? Results.Ok(new { username = game.Name, token = game.Token, admin = accounts.IsAdmin(game.Name) })
                 : Error("This code is invalid, expired, or already used.", 401);
         }).RequireRateLimiting("account");
         app.MapGet("/api/feedback", (HttpContext context) =>
             accounts.Identify(Token(context)) is { } name ? Results.Ok(accounts.Feedback(name)) : Error("Sign in first.", 401));
+        app.MapGet("/api/friends", (HttpContext context) =>
+            accounts.Identify(Token(context)) is { } name ? Results.Ok(accounts.Friends(name)) : Error("Sign in first.", 401));
+        app.MapPost("/api/friends", (HttpContext context, FriendRequest input) =>
+        {
+            if (!AccountRequest(context, app.Environment)) return Error("Open the official HTTPS site.", 403);
+            if (accounts.Identify(Token(context)) is not { } name) return Error("Sign in first.", 401);
+            var other = (input.Username ?? "").Trim();
+            if (other.Length is < 3 or > 20 || input.Action is not ("request" or "accept" or "remove"))
+                return Error("Enter a username and a valid friends action.", 400);
+            var error = accounts.ChangeFriend(name, other, input.Action);
+            return error is null ? Results.Ok(accounts.Friends(name)) : Error(error, 409);
+        }).RequireRateLimiting("friends");
         app.MapPost("/api/feedback", (HttpContext context, ReviewRequest input) =>
         {
             if (!AccountRequest(context, app.Environment)) return Error("Open the official HTTPS site.", 403);

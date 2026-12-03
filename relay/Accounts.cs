@@ -7,13 +7,14 @@ using Microsoft.Extensions.Options;
 internal sealed partial class Accounts
 {
     private sealed record Profile(string Name, string PasswordHash, int Wins = 0, int Losses = 0,
-        string? Email = null, Encounter[]? RecentDuels = null, Review[]? Reviews = null);
+        string? Email = null, Encounter[]? RecentDuels = null, Review[]? Reviews = null, FriendLink[]? FriendLinks = null);
     private sealed record Login(string Name, DateTimeOffset Expires);
     private readonly object gate = new();
     private readonly Dictionary<string, Login> logins = new(StringComparer.Ordinal);
     private readonly PasswordHasher<Profile> hasher = new(Options.Create(new PasswordHasherOptions { IterationCount = 210_000 }));
     private readonly Profile dummy;
     private readonly string path;
+    private readonly string? admin;
     private Dictionary<string, Profile> profiles;
 
     internal Accounts(string directory)
@@ -27,6 +28,9 @@ internal sealed partial class Accounts
                 ?? throw new InvalidDataException("The account database did not contain profiles.");
             foreach (var profile in saved) profiles.Add(profile.Name, profile);
         }
+        var adminFile = Path.Combine(directory, "admin-account.txt");
+        if (File.Exists(adminFile) && profiles.TryGetValue(File.ReadAllText(adminFile).Trim(), out var administrator))
+            admin = administrator.Name;
         dummy = new Profile("", "");
         dummy = dummy with { PasswordHash = hasher.HashPassword(dummy, Convert.ToHexString(RandomNumberGenerator.GetBytes(32))) };
     }
@@ -81,6 +85,8 @@ internal sealed partial class Accounts
         lock (gate)
             return logins.TryGetValue(token, out var login) && login.Expires > DateTimeOffset.UtcNow ? login.Name : null;
     }
+
+    internal bool IsAdmin(string? authenticatedName) => authenticatedName is not null && authenticatedName == admin;
 
     internal void SignOut(string? token)
     {

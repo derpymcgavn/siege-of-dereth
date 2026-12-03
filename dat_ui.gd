@@ -40,6 +40,16 @@ static func surface(fill: Color, outline: Color, radius: int, pad_x: float, pad_
 	box.set_content_margin(SIDE_BOTTOM, pad_y)
 	return box
 
+static func window_body(window: Window) -> VBoxContainer:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", surface(INK, LINE, 0, 14, 12))
+	window.add_child(panel)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation", 8)
+	panel.add_child(body)
+	return body
+
 static func theme_skin() -> Theme:
 	var theme := Theme.new()
 	theme.default_font_size = 15

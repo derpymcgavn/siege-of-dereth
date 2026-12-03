@@ -8,6 +8,8 @@ To upgrade the existing Derptide relay to the portal release, run `Update-Derpti
 
 To install the browser relay release, run `Update-DerptidePortal.ps1 -ReleaseTag v0.5.0-web.2 -Browser` on the host. The script adds the Caddy routes for `/play` and checks the public browser page and account service before completing. Players can sign in at `https://siege.derptide.net/` and choose **Play in Browser** to use that account in online duels.
 
+Starting with v0.7.0, an optional `-AdminAccount USERNAME` assigns the admin collection to an existing player account. The relay reads the assignment from the protected data directory. While signed in, that account can build decks with every collectible card.
+
 ## Browser caching and account services
 
 Versioned browser builds expose **Preload game data** on the homepage. Preloading is opt-in, and ordinary play also fills the same cache. The cache contains only the game runtime and boot data. The optional 3D model pack downloads separately.

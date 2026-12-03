@@ -3,15 +3,20 @@ extends Node
 signal room_ready(code: String)
 signal received(packet: Dictionary)
 signal ended(message: String)
+signal chat_availability_changed(available: bool)
+signal chat_received(text: String, own: bool)
+signal chat_notice(message: String)
 
 const PROTOCOL := 1
 const MAX_BYTES := 65536
 const CODE_ALPHABET := "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+const MAX_CHAT_CHARACTERS := 160
 
 var socket: WebSocketPeer
 var admission := {}
 var admitted := false
 var heartbeat := 0.0
+var chat_available := false
 
 static func valid_url(url: String) -> bool:
 	return url.length() <= 300 and not url.contains("#") and not url.contains(" ") \
@@ -27,7 +32,7 @@ static func valid_code(code: String) -> bool:
 		if not CODE_ALPHABET.contains(letter): return false
 	return true
 
-func connect_room(url: String, code: String, token: String, listed: bool, battlefield: String) -> Error:
+func connect_room(url: String, code: String, token: String, listed: bool, battlefield: String, chat: bool) -> Error:
 	disconnect_room()
 	var connection := WebSocketPeer.new()
 	connection.inbound_buffer_size = MAX_BYTES * 2
@@ -37,7 +42,7 @@ func connect_room(url: String, code: String, token: String, listed: bool, battle
 	if error != OK: return error
 	socket = connection
 	admission = {"type": "host" if code.is_empty() else "join", "code": code, "protocol": PROTOCOL,
-		"token": token, "listed": listed, "battlefield": battlefield}
+		"token": token, "listed": listed, "battlefield": battlefield, "chat": chat}
 	heartbeat = 0.0
 	return OK
 
@@ -46,6 +51,9 @@ func disconnect_room() -> void:
 	socket = null
 	admission.clear()
 	admitted = false
+	if chat_available:
+		chat_available = false
+		chat_availability_changed.emit(false)
 
 func send(packet: Dictionary) -> bool:
 	if socket == null or not admitted: return false
@@ -54,6 +62,10 @@ func send(packet: Dictionary) -> bool:
 
 func report(winner: int) -> bool:
 	return socket != null and admitted and socket.send_text(JSON.stringify({"type": "result", "winner": winner})) == OK
+
+func send_chat(text: String) -> bool:
+	return chat_available and not text.is_empty() and text.length() <= MAX_CHAT_CHARACTERS \
+		and socket.send_text(JSON.stringify({"type": "chat", "text": text})) == OK
 
 func _process(delta: float) -> void:
 	var current := socket
@@ -89,6 +101,22 @@ func _control(packet: Variant) -> void:
 			if not admitted and code is String and valid_code(code):
 				admitted = true
 				room_ready.emit(code)
+		"chat_ready":
+			if admitted and not chat_available:
+				chat_available = true
+				chat_availability_changed.emit(true)
+		"chat_closed":
+			if chat_available:
+				chat_available = false
+				chat_availability_changed.emit(false)
+		"chat":
+			var text: Variant = packet.get("text")
+			var own: Variant = packet.get("own")
+			if chat_available and text is String and text.length() <= MAX_CHAT_CHARACTERS and own is bool:
+				chat_received.emit(text, own)
+		"chat_notice":
+			var message: Variant = packet.get("message")
+			if chat_available and message is String: chat_notice.emit(message.left(180))
 		"closed", "error":
 			var message: Variant = packet.get("message")
 			_finish(str(message).left(180) if message is String else "The relay closed the room.")

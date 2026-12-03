@@ -6,6 +6,7 @@ var decks: Array[Dictionary] = []
 var selected := 0
 var save_failed := false
 var collection: RefCounted
+var admin_collection := false
 
 func restore() -> void:
 	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH)) if FileAccess.file_exists(SAVE_PATH) else null
@@ -13,8 +14,10 @@ func restore() -> void:
 		for candidate: Variant in data.decks:
 			if Catalog.valid_deck(candidate, true):
 				var name_text: String = str(candidate.get("name", "")).strip_edges().substr(0, 36)
-				decks.append({"name": "Custom deck" if name_text.is_empty() else name_text,
-					"home": candidate.home, "cards": candidate.cards.duplicate()})
+				var deck := {"name": "Custom deck" if name_text.is_empty() else name_text,
+					"home": candidate.home, "cards": candidate.cards.duplicate()}
+				if candidate.get("from_account") == true: deck.from_account = true
+				decks.append(deck)
 		if not decks.is_empty() and (data.get("selected") is float or data.get("selected") is int):
 			selected = clampi(int(data.selected), 0, decks.size() - 1)
 	if decks.is_empty():
@@ -29,10 +32,11 @@ func add_deck() -> void:
 	save()
 
 func owned_copies(key: String) -> int:
+	if admin_collection: return Catalog.DECK_SIZE if Catalog.CARDS.has(key) and key != Catalog.CHICKEN else 0
 	return collection.copies_available(key) if collection != null else Catalog.DECK_SIZE
 
 func can_play(deck: Dictionary) -> bool:
-	return Catalog.valid_deck(deck) and (collection == null or collection.supports(deck))
+	return Catalog.valid_deck(deck) and (admin_collection or collection == null or collection.supports(deck))
 
 func add_recipe(name_text: String) -> void:
 	var deck := Catalog.recipe(name_text)
@@ -48,7 +52,25 @@ func copy_deck() -> void:
 	selected = decks.size() - 1
 	save()
 
+func import_account_deck(source: Dictionary) -> bool:
+	if not Catalog.valid_deck(source, true) or not source.get("name") is String: return false
+	var title: String = source.name.strip_edges().left(36)
+	if title.is_empty(): return false
+	for index in decks.size():
+		var deck := decks[index]
+		if deck.name == title and deck.home == source.home and deck.cards == source.cards:
+			selected = index
+			save()
+			return true
+	decks.append({"name": title, "home": source.home, "cards": source.cards.duplicate(), "from_account": true})
+	selected = decks.size() - 1
+	save()
+	return true
+
 func save() -> void:
+	if admin_collection and collection != null:
+		for deck: Dictionary in decks:
+			if not collection.supports(deck): deck.from_account = true
 	var temporary := "%s.%d.tmp" % [SAVE_PATH, OS.get_process_id()]
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
 	if file == null:

@@ -1,5 +1,6 @@
 using System.Net.WebSockets;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Channels;
@@ -29,8 +30,9 @@ Portal.Configure(builder);
 
 var app = builder.Build();
 var accounts = new Accounts(dataDirectory);
-var rooms = new DuelRooms(accounts, app.Logger);
-Portal.Map(app, accounts, rooms);
+var saves = new PlayerSaves(dataDirectory);
+var rooms = new DuelRooms(accounts, saves, app.Logger);
+Portal.Map(app, accounts, rooms, saves);
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
 app.MapGet("/health", () => Results.Ok(new { ready = true, relay = "siege-of-dereth", protocol = DuelRooms.Protocol }));
 app.MapGet("/duel", async context =>
@@ -45,11 +47,12 @@ app.MapGet("/duel", async context =>
 });
 app.Run();
 
-internal sealed class DuelRooms(Accounts accounts, ILogger logger)
+internal sealed class DuelRooms(Accounts accounts, PlayerSaves saves, ILogger logger)
 {
     internal const int Protocol = 1;
     private const int MaxBytes = 65_536;
     private const int MaxRooms = 48;
+    private const int MaxChatCharacters = 160;
     private const string Alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private readonly object gate = new();
     private readonly Dictionary<string, Room> rooms = new(StringComparer.Ordinal);
@@ -76,6 +79,8 @@ internal sealed class DuelRooms(Accounts accounts, ILogger logger)
         internal string? Username { get; set; }
         internal string? Session { get; set; }
         internal int? ReportedWinner { get; set; }
+        internal bool SupportsChat { get; set; }
+        internal long NextChatAt { get; set; }
 
         internal void Send(Packet packet)
         {
@@ -93,7 +98,9 @@ internal sealed class DuelRooms(Accounts accounts, ILogger logger)
         [property: JsonPropertyName("token")] string? Token,
         [property: JsonPropertyName("listed")] bool Listed,
         [property: JsonPropertyName("battlefield")] string? Battlefield,
-        [property: JsonPropertyName("winner")] int? Winner);
+        [property: JsonPropertyName("winner")] int? Winner,
+        [property: JsonPropertyName("chat")] bool Chat,
+        [property: JsonPropertyName("text")] string? Text);
 
     internal object List()
     {
@@ -134,9 +141,9 @@ internal sealed class DuelRooms(Accounts accounts, ILogger logger)
 
                 if (part.MessageType == WebSocketMessageType.Text)
                 {
-                    if (size > 512) return;
+                    if (size > 2048) return;
                     var command = JsonSerializer.Deserialize<Command>(buffer.AsSpan(0, size));
-                    if (command is null) return;
+                    if (command is null || (size > 512 && command.Type != "chat")) return;
                     lock (gate) Handle(player, command);
                 }
                 else if (size > 0)
@@ -182,6 +189,16 @@ internal sealed class DuelRooms(Accounts accounts, ILogger logger)
             if (command.Type == "ping") Send(player, new { type = "pong" });
             if (command.Type == "result" && command.Winner is 0 or 1)
                 RecordResult(player.Room, player, command.Winner.Value);
+            if (command.Type == "chat" && player.SupportsChat && player.Room.Opponent(player) is { SupportsChat: true } opponent)
+            {
+                if (IsSignedIn(player) && IsSignedIn(opponent)) ForwardChat(player, opponent, command.Text);
+                else
+                {
+                    player.SupportsChat = opponent.SupportsChat = false;
+                    Send(player, new { type = "chat_closed" });
+                    Send(opponent, new { type = "chat_closed" });
+                }
+            }
             return;
         }
         if (command.Protocol != Protocol)
@@ -191,6 +208,7 @@ internal sealed class DuelRooms(Accounts accounts, ILogger logger)
         }
         player.Session = string.IsNullOrEmpty(command.Token) ? player.Cookie : command.Token;
         player.Username = accounts.Identify(player.Session);
+        player.SupportsChat = command.Chat && player.Username is { } name && saves.Settings(name).DuelChat;
         if (!string.IsNullOrEmpty(command.Token) && player.Username is null)
         {
             Send(player, new { type = "error", message = "Your sign-in expired. Sign in again or play as a guest." });
@@ -212,8 +230,8 @@ internal sealed class DuelRooms(Accounts accounts, ILogger logger)
                         chars[i] = alphabet[RandomNumberGenerator.GetInt32(alphabet.Length)];
                 });
             } while (rooms.ContainsKey(code));
-            var field = command.Battlefield is { Length: > 0 and <= 40 } name &&
-                name.All(letter => char.IsAsciiLetterLower(letter) || letter == '_') ? name : "obsidian_span";
+            var field = command.Battlefield is { Length: > 0 and <= 40 } site &&
+                site.All(letter => char.IsAsciiLetterLower(letter) || letter == '_') ? site : "obsidian_span";
             var room = new Room(code, player, command.Listed, field);
             rooms.Add(code, room);
             player.Room = room;
@@ -235,7 +253,34 @@ internal sealed class DuelRooms(Accounts accounts, ILogger logger)
             room.Guest = player;
             player.Room = room;
             Send(player, new { type = "room", code });
+            if (room.Host.SupportsChat && player.SupportsChat && IsSignedIn(room.Host))
+            {
+                Send(room.Host, new { type = "chat_ready" });
+                Send(player, new { type = "chat_ready" });
+            }
         }
+    }
+
+    private bool IsSignedIn(Player player) => player.Username is { } name && accounts.Identify(player.Session) == name;
+
+    private static void ForwardChat(Player sender, Player opponent, string? input)
+    {
+        var text = input?.Trim() ?? "";
+        if (text.Length == 0 || text.EnumerateRunes().Count() > MaxChatCharacters ||
+            text.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029' or (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069')))
+        {
+            Send(sender, new { type = "chat_notice", message = "Use one line of up to 160 characters." });
+            return;
+        }
+        var now = Environment.TickCount64;
+        if (now < sender.NextChatAt)
+        {
+            Send(sender, new { type = "chat_notice", message = "Wait a moment before sending another message." });
+            return;
+        }
+        sender.NextChatAt = now + 1000;
+        Send(opponent, new { type = "chat", text, own = false });
+        Send(sender, new { type = "chat", text, own = true });
     }
 
     private void RecordResult(Room room, Player player, int winner)

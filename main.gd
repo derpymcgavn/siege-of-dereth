@@ -17,6 +17,7 @@ const Battlefields := preload("res://battlefields.gd")
 const Progression := preload("res://progression.gd")
 const StoryScreen := preload("res://story_screen.gd")
 const OnlineLobby := preload("res://online_lobby.gd")
+const DuelChat := preload("res://duel_chat.gd")
 const BootUpdate := preload("res://boot_update.gd")
 const TABLE_SHADER := preload("res://battle_table.gdshader")
 const TABLE_EDGE := Color("#685842")
@@ -43,6 +44,10 @@ var relay_address := Session.default_relay()
 var invite_text := ""
 var list_room := false
 var online_lobby: OnlineLobby
+var account_settings_button: Button
+var battle_sound := true
+var duel_chat: DuelChat
+var chat_button: Button
 var solo_preset := "Gaerlan starter"
 var solo_trial := ""
 var port := Session.DEFAULT_PORT
@@ -113,6 +118,9 @@ func _ready() -> void:
 	var graphics_button := UI.button("Graphics", _open_graphics)
 	graphics_button.name = "GraphicsButton"
 	header.add_child(graphics_button)
+	account_settings_button = UI.button("Account settings", func() -> void: online_lobby.open_preferences())
+	account_settings_button.name = "AccountSettingsButton"
+	header.add_child(account_settings_button)
 	header.add_child(UI.button("Rules", _show_rules))
 	content = VBoxContainer.new()
 	content.name = "Content"
@@ -136,14 +144,24 @@ func _ready() -> void:
 	session.updated.connect(_session_updated)
 	online_lobby = OnlineLobby.new()
 	add_child(online_lobby)
+	duel_chat = DuelChat.new()
+	duel_chat.relay = session.relay
+	duel_chat.indicator_changed.connect(_refresh_chat_button)
+	add_child(duel_chat)
 	if not OS.has_feature("web"):
 		var updater := BootUpdate.new()
 		add_child(updater)
 		updater.check.call_deferred()
-	online_lobby.account_changed.connect(func(username: String, token: String) -> void:
+	online_lobby.account_changed.connect(func(username: String, token: String, admin: bool) -> void:
 		session.account_token = token
 		session.browser_account = OS.has_feature("web") and not username.is_empty()
+		store.admin_collection = admin
 		_render_screen()
+	)
+	online_lobby.preferences_changed.connect(func(chat: bool, sound: bool) -> void:
+		session.online_chat_enabled = chat
+		battle_sound = sound
+		if is_instance_valid(arena): arena.set_sound_enabled(sound)
 	)
 	online_lobby.room_chosen.connect(func(code: String) -> void:
 		if session.mode != "idle" or not store.can_play(store.current()): return
@@ -260,10 +278,14 @@ func _render_screen() -> void:
 	builder_navigation.set_pressed_no_signal(show_decks)
 	story_navigation.set_pressed_no_signal(show_story)
 	story_navigation.disabled = session.mode != "idle"
+	account_settings_button.visible = not online_lobby.username.is_empty()
+	account_settings_button.disabled = session.mode != "idle"
 	var scroll_position := hand_scroll.scroll_horizontal if is_instance_valid(hand_scroll) else 0
 	hand_scroll = null
 	action_status = null
 	ray_button = null
+	chat_button = null
+	if show_decks or show_story: duel_chat.hide()
 	target_updates.clear()
 	if is_instance_valid(arena) and arena.get_parent() != arena_stash:
 		var no_targets: Array[Vector2i] = []
@@ -284,7 +306,7 @@ func _render_screen() -> void:
 		var editor := Builder.new()
 		editor.name = "DeckBuilder"
 		content.add_child(editor)
-		editor.configure(store, _solo, inspector)
+		editor.configure(store, _solo, inspector, _open_account_decks)
 	elif show_story:
 		var story := StoryScreen.new()
 		story.name = "StoryScreen"
@@ -297,6 +319,14 @@ func _render_screen() -> void:
 	else:
 		_duel()
 		hand_scroll.set_deferred("scroll_horizontal", scroll_position)
+
+func _open_account_decks() -> void:
+	online_lobby.open_account_decks(store.current(), _load_account_deck)
+
+func _load_account_deck(deck: Dictionary) -> bool:
+	if not store.import_account_deck(deck): return false
+	_render_screen()
+	return true
 
 func _lobby() -> void:
 	var columns := UI.row(content, 14)
@@ -428,9 +458,14 @@ func _online_controls(options: VBoxContainer, deck_valid: bool) -> void:
 	browse.disabled = busy or not deck_valid
 	services.add_child(browse)
 	var signed_in := not online_lobby.username.is_empty()
+	var friends := UI.button("Friends", online_lobby.open_friends)
+	friends.name = "FriendsButton"
+	friends.disabled = busy
+	if not signed_in: friends.tooltip_text = "Sign in to manage your friends list."
+	services.add_child(friends)
 	var account := UI.button("Sign out" if signed_in else "Sign in", online_lobby.sign_out if signed_in else online_lobby.sign_in)
 	account.disabled = busy
-	if signed_in: account.tooltip_text = "Signed in as " + online_lobby.username
+	if signed_in: account.tooltip_text = "Signed in as " + online_lobby.username + (" · Admin" if online_lobby.admin else "")
 	services.add_child(account)
 	var buttons := UI.row(options, 8)
 	var host_button := UI.button("Host online", func() -> void:
@@ -544,6 +579,7 @@ func _duel() -> void:
 		arena.leader_keys = leaders
 		arena.leader_names.assign([snapshot.sides[0].name, snapshot.sides[1].name])
 		arena.graphics_options = graphics.values
+		arena.sound_enabled = battle_sound
 		board.add_child(arena)
 		arena.target_clicked.connect(_arena_target_clicked)
 		arena.ray_status_changed.connect(_refresh_ray_button)
@@ -577,6 +613,12 @@ func _battle_controls(parent: Node, snapshot: Dictionary, own_seat: int, actiona
 	var log_button := UI.button("Log", _open_battle_log)
 	log_button.tooltip_text = "Open the battle log"
 	status.add_child(log_button)
+	if not session.relay_url.is_empty():
+		chat_button = UI.button("Chat", duel_chat.toggle)
+		chat_button.name = "DuelChatButton"
+		chat_button.tooltip_text = "Talk to your opponent. Messages are cleared when you leave."
+		status.add_child(chat_button)
+		_refresh_chat_button()
 	var grave_button := UI.button("Graves", _open_graveyards)
 	grave_button.tooltip_text = "View both graveyards and the cards sealed for this duel"
 	status.add_child(grave_button)
@@ -603,13 +645,19 @@ func _battle_controls(parent: Node, snapshot: Dictionary, own_seat: int, actiona
 		_refresh_ray_button()
 	var audio_button := UI.button("Sound on" if arena.sound_enabled else "Sound off", Callable())
 	audio_button.pressed.connect(func() -> void:
-		audio_button.text = "Sound on" if arena.toggle_sound() else "Sound off"
+		battle_sound = arena.toggle_sound()
+		audio_button.text = "Sound on" if battle_sound else "Sound off"
 	)
 	title.add_child(audio_button)
 	for button: Button in title.get_children():
 		button.add_theme_font_size_override("font_size", 12)
 		button.custom_minimum_size.y = 29
 		button.add_theme_stylebox_override("normal", UI.surface(TABLE_INK, TABLE_EDGE, 5, 7, 3))
+
+func _refresh_chat_button() -> void:
+	if not is_instance_valid(chat_button): return
+	chat_button.visible = session.relay.chat_available
+	chat_button.text = "Chat (%d)" % duel_chat.unread if duel_chat.unread else "Chat"
 
 func _table_side(parent: Node, own: Dictionary, foe: Dictionary, enemy: bool, actionable: bool) -> VBoxContainer:
 	var side := foe if enemy else own

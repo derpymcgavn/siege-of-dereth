@@ -4,12 +4,19 @@ const Session := preload("res://session.gd")
 const UI := preload("res://dat_ui.gd")
 const CatalogFields := preload("res://battlefields.gd")
 const RelayClient := preload("res://relay_client.gd")
-signal account_changed(username: String, token: String)
+const FriendsMenu := preload("res://friends_menu.gd")
+const AccountDecksMenu := preload("res://account_decks_menu.gd")
+signal account_changed(username: String, token: String, admin: bool)
+signal preferences_changed(duel_chat: bool, battle_sound: bool)
 signal room_chosen(code: String)
 
 var username := ""
 var token := ""
+var admin := false
 var refreshing_web_account := false
+var account_generation := 0
+var preferences_request := 0
+var account_dialog: Window
 
 func _dialog(title: String, dimensions: Vector2i) -> VBoxContainer:
 	var dialog := AcceptDialog.new()
@@ -72,6 +79,97 @@ func _refresh(rooms: ItemList, status: Label, refresh: Button, join: Button) -> 
 		rooms.set_item_metadata(index, entry.code)
 	status.text = "No public rooms are waiting." if rooms.item_count == 0 else "%d open games" % rooms.item_count
 
+func open_friends() -> void:
+	if username.is_empty():
+		sign_in()
+		return
+	var menu := FriendsMenu.new()
+	menu.request = func(payload: Dictionary) -> Dictionary: return await _request("/api/friends", payload, token)
+	menu.theme = get_parent().theme
+	get_parent().add_child(menu)
+	menu.popup_centered(Vector2i(500, 400))
+
+func open_account_decks(deck: Dictionary, load_deck: Callable) -> void:
+	if username.is_empty():
+		sign_in()
+		return
+	if is_instance_valid(account_dialog): return
+	var menu := AccountDecksMenu.new()
+	account_dialog = menu
+	menu.current = deck.duplicate(true)
+	menu.load_deck = load_deck
+	menu.request = _account_request.bind("/api/player-decks")
+	menu.theme = get_parent().theme
+	menu.hide()
+	menu.popup_exclusive_centered(get_parent(), Vector2i(575, 360))
+
+func open_preferences() -> void:
+	if username.is_empty() or is_instance_valid(account_dialog): return
+	var settings := Window.new()
+	account_dialog = settings
+	settings.title = "Account settings"
+	settings.theme = get_parent().theme
+	settings.close_requested.connect(settings.queue_free)
+	settings.hide()
+	var body := UI.window_body(settings)
+	var chat := CheckBox.new()
+	chat.text = "Enable chat in signed-in online duels"
+	chat.tooltip_text = "Applies when you enter your next online room."
+	chat.disabled = true
+	body.add_child(chat)
+	var sound := CheckBox.new()
+	sound.text = "Play battle sound by default"
+	sound.disabled = true
+	body.add_child(sound)
+	var status := UI.label("Loading account settings…", 14, UI.PAPER)
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.add_child(status)
+	var save := UI.button("Save settings", Callable())
+	save.disabled = true
+	body.add_child(save)
+	settings.popup_exclusive_centered(get_parent(), Vector2i(440, 192))
+	var reply := await _player_preferences({})
+	if not is_instance_valid(body): return
+	if reply.code != 200 or not reply.data is Dictionary:
+		status.text = _account_error(reply, "Account settings are unavailable.")
+		return
+	chat.button_pressed = reply.data.duelChat == true
+	sound.button_pressed = reply.data.battleSound == true
+	chat.disabled = false
+	sound.disabled = false
+	save.disabled = false
+	status.text = ""
+	save.pressed.connect(func() -> void:
+		save.disabled = true
+		chat.disabled = true
+		sound.disabled = true
+		status.text = "Saving settings…"
+		var saved := await _player_preferences({"duelChat": chat.button_pressed, "battleSound": sound.button_pressed})
+		if not is_instance_valid(body): return
+		status.text = "Settings saved to your account." if saved.code == 200 else _account_error(saved, "Could not save settings.")
+		save.disabled = false
+		chat.disabled = false
+		sound.disabled = false
+	)
+
+func _player_preferences(payload: Dictionary) -> Dictionary:
+	preferences_request += 1
+	var revision := preferences_request
+	var reply := await _account_request(payload, "/api/player-settings")
+	if revision == preferences_request and reply.code == 200 and reply.data is Dictionary:
+		preferences_changed.emit(reply.data.get("duelChat", true) == true, reply.data.get("battleSound", true) == true)
+	return reply
+
+func _account_request(payload: Dictionary, path: String) -> Dictionary:
+	if username.is_empty(): return {"code": 401, "data": {"message": "Sign in first."}}
+	var generation := account_generation
+	var reply := await _request(path, payload, token)
+	return reply if generation == account_generation else {"code": 401, "data": {"message": "Your sign-in changed."}}
+
+func _account_error(reply: Dictionary, fallback: String) -> String:
+	if reply.code == 429: return "Too many changes. Try again in a minute."
+	return str(reply.data.get("message", fallback)) if reply.data is Dictionary else fallback
+
 func sign_in() -> void:
 	if OS.has_feature("web"):
 		var location := JavaScriptBridge.get_interface("location")
@@ -131,7 +229,7 @@ func _sign_in_with_code() -> void:
 		code.clear()
 		var reply := await _request("/api/game-code/redeem", payload)
 		if reply.code == 200 and reply.data is Dictionary and str(reply.data.get("token", "")).length() == 64:
-			_set_account(reply.data.username, reply.data.token)
+			_set_account(reply.data.username, reply.data.token, reply.data.get("admin") == true)
 			if is_instance_valid(body): body.get_parent().queue_free()
 		elif is_instance_valid(connect_account):
 			status.text = "Code expired or invalid. Generate a new code on the website."
@@ -147,7 +245,7 @@ func _login(name: LineEdit, password: LineEdit, status: Label, submit: Button) -
 	password.clear()
 	var reply := await _request("/api/login", payload)
 	if reply.code == 200 and reply.data is Dictionary and reply.data.get("username") is String and str(reply.data.get("token", "")).length() == 64:
-		_set_account(reply.data.username, reply.data.token)
+		_set_account(reply.data.username, reply.data.token, reply.data.get("admin") == true)
 		if is_instance_valid(submit): submit.get_parent().get_parent().get_parent().queue_free()
 	elif is_instance_valid(submit):
 		status.text = str(reply.data.get("message", "Couldn't sign in.")) if reply.data is Dictionary else "Couldn't reach the account server."
@@ -169,19 +267,26 @@ func restore_web_account() -> void:
 	refreshing_web_account = false
 	if reply.code != 200 or not reply.data is Dictionary: return
 	var name := str(reply.data.username) if reply.data.get("username") is String else ""
-	if name != username: _set_account(name, "")
+	var unlocked: bool = reply.data.get("admin") == true and not name.is_empty()
+	if name != username or unlocked != admin: _set_account(name, "", unlocked)
 
-func _set_account(name: String, new_token: String) -> void:
+func _set_account(name: String, new_token: String, is_admin := false) -> void:
+	account_generation += 1
+	if is_instance_valid(account_dialog): account_dialog.queue_free()
 	username = name
 	token = new_token
-	account_changed.emit(username, token)
+	admin = is_admin and not name.is_empty()
+	account_changed.emit(username, token, admin)
+	preferences_changed.emit(true, true)
+	if not username.is_empty(): _player_preferences.call_deferred({})
 
 func _request(path: String, payload := {}, bearer := "") -> Dictionary:
 	var request := HTTPRequest.new()
 	request.timeout = 10.0
-	request.body_size_limit = 64_000
+	request.body_size_limit = 150_000 if path == "/api/player-decks" else 64_000
 	add_child(request)
-	var method := HTTPClient.METHOD_GET if path in ["/api/rooms", "/api/me", "/api/account-options"] else HTTPClient.METHOD_POST
+	var method := HTTPClient.METHOD_GET if path in ["/api/rooms", "/api/me", "/api/account-options"] \
+		or (path in ["/api/friends", "/api/player-settings", "/api/player-decks"] and payload.is_empty()) else HTTPClient.METHOD_POST
 	var headers := PackedStringArray(["Content-Type: application/json"]) if method == HTTPClient.METHOD_POST else PackedStringArray()
 	if not bearer.is_empty(): headers.append("Authorization: Bearer " + bearer)
 	var error := request.request(Session.portal_url() + path, headers, method, "" if method == HTTPClient.METHOD_GET else JSON.stringify(payload))

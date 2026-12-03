@@ -1384,9 +1384,12 @@ func _play_sound(stream: AudioStream) -> void:
 	voice.play()
 
 func toggle_sound() -> bool:
-	sound_enabled = not sound_enabled
-	if not sound_enabled: _stop_sounds()
+	set_sound_enabled(not sound_enabled)
 	return sound_enabled
+
+func set_sound_enabled(enabled: bool) -> void:
+	sound_enabled = enabled
+	if not sound_enabled: _stop_sounds()
 
 func _stop_sounds() -> void:
 	for voice: AudioStreamPlayer in voices: voice.stop()

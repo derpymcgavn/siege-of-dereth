@@ -6,11 +6,15 @@ Siege of Dereth is an Asheron's Call fan card battler built in Godot. Tap towns 
 
 Download the Windows ZIP from [Releases](https://github.com/derpymcgavn/siege-of-dereth/releases). Extract it and run `Play/Siege of Dereth.exe`, keeping its `.pck` beside it. If your system has trouble with the Vulkan renderer, use `Play/Play with Compatibility.cmd`.
 
-Version 0.6.0 includes 664 cards and 47 preset decks. The update adds Dereth alchemy and Chorizite, rebalances Olthoi Hive and Golem Sanctum, and lets player healing exceed the starting 20 health. [Play in a browser](https://siege.derptide.net/play/) or use the Windows client to join the same online rooms. When the website enables CAPTCHA, desktop players sign in using a one-time code generated in their website account.
+Version 0.7.0 adds account decks, shared preferences, friends, and signed-in duel chat to the 664-card catalog and 47 preset decks. [Play in a browser](https://siege.derptide.net/play/) or use the Windows client to join the same online rooms. When the website enables CAPTCHA, desktop players sign in using a one-time code generated in their website account.
 
 ## Play online
 
 Choose **Host online** and share the friend code, or opt in to list your room under **Browse games**. Your opponent can paste the code under **Multiplayer → Online** and select **Join online**. [Create a player account or view the scoreboard and card atlas](https://siege.derptide.net/). Sign in from the game if you want both players to confirm a scoreboard result.
+
+When both players sign in, **Chat** lets them message each other during an online duel. You can mute incoming messages, and the conversation clears when you leave. Sign in and select **Friends** in the online lobby to send and manage friend requests.
+
+Use **Account decks** in the Deck Builder to save a deck to your account or load a copy on another device. Decks use the cards unlocked on the device you play on. **Account settings** saves your chat and default battle sound preferences across browser and Windows.
 
 The Windows game checks GitHub at startup and offers to download and install updates. Choose **Later** to keep playing your current build. See [the relay guide](relay/README.md) for custom relay hosting.
 
