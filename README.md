@@ -14,6 +14,8 @@ Choose **Host online** and share the friend code, or opt in to list your room un
 
 When both players sign in, **Chat** lets them message each other during an online duel. You can mute incoming messages, and the conversation clears when you leave. Sign in and select **Friends** in the online lobby to send and manage friend requests.
 
+The Duel screen shows how many players are online and opens **General chat** for signed-in players. Messages show the sender’s account name and are kept in memory for the current session. The count includes each signed-in account once and counts each guest game separately.
+
 Use **Account decks** in the Deck Builder to save a deck to your account or load a copy on another device. Decks use the cards unlocked on the device you play on. **Account settings** saves your chat and default battle sound preferences across browser and Windows.
 
 The Windows game checks GitHub at startup and offers to download and install updates. Choose **Later** to keep playing your current build. See [the relay guide](relay/README.md) for custom relay hosting.

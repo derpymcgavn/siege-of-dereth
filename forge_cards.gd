@@ -3,14 +3,23 @@ extends RefCounted
 const SET_NAME := "The Sleepless Forges"
 const SANCTUM_DECK := "Golem Sanctum"
 const PRISM_DECK := "Prismwork Assembly"
+const WORKSHOP_DECK := "Atamarr’s Workshop"
 const ARRAY := "forge_singularity_array"
 const RELAY := "forge_inner_sea_relay"
 const SALVAGE := "forge_aetherium_salvage"
 const MAUL := "forge_sanctum_maul"
 const REFIT := "forge_kaytin_refit"
+const INFUSED_GEAR := "aetherium_infused_gear"
+const ATAMARR_AEGIS := "atamarrs_aetherium_aegis"
+const LARGE_CORE := "large_aetherium_power_core"
+const CONSTRUCTION := "gear_knight_construction"
 
 const CARDS := {
 	REFIT: ["Kaytin’s Refit", "red", "sorcery", 2, 0],
+	CONSTRUCTION: ["Gear Knight Construction", "blue", "sorcery", 2, 0],
+	INFUSED_GEAR: ["Aetherium-infused Gear", "colorless", "artifact", 1, 1, 0, ""],
+	ATAMARR_AEGIS: ["Atamarr’s Aetherium Aegis", "colorless", "artifact", 3, 0, 2, ""],
+	LARGE_CORE: ["Large Aetherium Power Core", "colorless", "artifact", 3, 0, 1, ""],
 	ARRAY: ["New Singularity Array", "colorless", "artifact", 6, 0, 0, ""],
 	RELAY: ["Inner Sea Aetherium Relay", "blue", "town", "Landmark"],
 	SALVAGE: ["Recover the Aetherium", "blue", "sorcery", 5, 2],
@@ -78,7 +87,8 @@ const ARTIFACT_SUMMONS := [
 ]
 const PRISMWORK := ["forge_knight_courier", "forge_aetherium_reservoir", "forge_menhir_calibrator"]
 const RELICS := [ARRAY, "forge_imprinting_mote", "forge_aetherium_reservoir", "forge_menhir_calibrator", "forge_scrap_crucible"]
-const FIT_COSTS := {"forge_iron_rivets": 0}
+const FIT_COSTS := {"forge_iron_rivets": 0, ATAMARR_AEGIS: 2, LARGE_CORE: 2}
+const CORE_EQUIPMENT_TYPES := 3
 const FAMILY := {
 	"forge_sanctum_runner": "Golem", "forge_pyreal_guard": "Golem",
 	"forge_golem_frame": "Golem", "forge_mote_keeper": "Golem", "forge_burial_golem": "Golem",
@@ -103,6 +113,10 @@ const ENCHANTMENTS := {
 }
 const SPECIAL_TEXT := {
 	REFIT: "Retire a friendly equipped Construct with a printed cost of 2 or less. Put a Sanctum Colossus from your deck into its lane, or draw two cards if none remain. Equipment stays in your artifact row.",
+	CONSTRUCTION: "Return the most recent Equipment from your graveyard to your hand. If there’s none, draw a card.",
+	INFUSED_GEAR: "The first time this is fitted to a Construct, draw a card.",
+	ATAMARR_AEGIS: "When fitted to a summon that already bears another piece of Equipment, give that summon Ward 2.",
+	LARGE_CORE: "An equipped Construct gains Twin Blow while it bears at least %d differently named Equipment, including this core." % CORE_EQUIPMENT_TYPES,
 	ARRAY: "Both sides’ locations, summons and enchantments are also artifacts while this is in play. Either player can pay a card’s required color with any mana.",
 	RELAY: "Tap for 1 blue mana. This location also counts as an artifact.",
 	SALVAGE: "Assembly — Draw two cards. Costs 1 less for each artifact you control. Requires at least 1 blue mana.",
@@ -133,8 +147,9 @@ const SPECIAL_TEXT := {
 	"forge_timaru_channeler": "Tap this ready summon to add 1 green mana instead of attacking.",
 }
 
-# New card designs use the project's existing DAT-derived portraits and models.
+# The construction spell depicts the same parts as the Aetherium-infused Gear.
 const VISUALS := {
+	CONSTRUCTION: INFUSED_GEAR,
 	ARRAY: "quiddity_orb", RELAY: "mayoi", SALVAGE: "aetherium_power_core",
 	"forge_iron_rivets": "aetherium_power_core", "forge_kierien_spear": "blessed_spear_of_the_mosswart_gods",
 	"forge_pyreal_ram": "tusked_axe",

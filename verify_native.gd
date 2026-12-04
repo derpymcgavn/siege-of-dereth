@@ -21,6 +21,8 @@ func _run() -> void:
 	match args[0]:
 		"host": await network("host", int(args[1]))
 		"guest": await network("guest", int(args[1]))
+		"tactics_host", "tactics_guest": await tactical_network(args[0] == "tactics_host", int(args[1]))
+		"tactics_relay_host", "tactics_relay_guest": await tactical_network(args[0] == "tactics_relay_host", 0, args[1])
 		"relay_host": await network("host", 0, args[1])
 		"relay_guest": await network("guest", 0, args[1])
 		"ui": await ui()
@@ -549,13 +551,13 @@ func leyline_preview() -> void:
 	tuning.pressed.emit()
 	await process_frame
 	var source := main.find_child("tap_conduit_0", true, false) as Button
-	check(own.mana.red == 0 and own.equipment[0].color == "blue" and source.text == "Channel +2", "Conduit spends generic mana and displays its tuned color")
+	check(own.mana.red == 0 and own.equipment[0].color == "blue" and source.text == "+2 mana", "Conduit spends generic mana and displays its tuned color")
 	source.pressed.emit()
 	await process_frame
 	check(main.find_child("tap_conduit_0", true, false).disabled and own.mana.blue == 2, "the UI channels two blue and exhausts the Conduit")
 	main.find_child("Hand_0", true, false).pressed.emit()
 	main.find_child("OwnLane_1", true, false).pressed.emit()
-	check(Rules.unit_attack(own.field[1]) == 2 and main.find_child("OwnLane_1", true, false).tooltip_text.contains("Airborne"),
+	check(Rules.unit_attack(own.field[1]) == 3 and main.find_child("OwnLane_1", true, false).tooltip_text.contains("Airborne"),
 		"the later K’nath gets +1 attack and the new keyword")
 	await create_timer(.24).timeout
 	await _campaign_shot(frame, "Siege-of-Dereth-Knath-Leyline-2K")
@@ -676,7 +678,7 @@ func graphics_restart() -> void:
 	if not failed: print("PASS saved display and graphics options restore after restart, and Cancel leaves them intact")
 
 func _test_rules() -> void:
-	check(Catalog.CARDS.size() == 664 and Catalog.preset_names().size() == 47, "664-card catalog and 47 presets")
+	check(Catalog.CARDS.size() == 673 and Catalog.preset_names().size() == 48, "673-card catalog and 48 presets")
 	for key: String in Catalog.CARDS:
 		var visual := Catalog.visual_key(key)
 		check(ResourceLoader.exists("res://assets/card-%s.png" % visual), "DAT art for " + key)
@@ -701,8 +703,11 @@ func _test_rules() -> void:
 			creature.free()
 	for recipe: String in Catalog.preset_names():
 		var preset := Catalog.recipe(recipe)
-		check(Catalog.valid_deck(preset), "60-card preset for " + recipe)
+		check(Catalog.valid_deck(preset), "legal 60-card preset for " + recipe)
 		check(preset.cards.filter(Catalog.is_home).size() == 24, "24 draw-pile mana sources for " + recipe)
+	for chapter: Array in Progression.CHAPTERS:
+		check(Catalog.valid_deck(Progression.opponent(chapter[0])), "legal campaign deck for " + chapter[0])
+	_test_deck_copy_limits()
 	var short_deck := Catalog.starter("Elysa")
 	short_deck.cards.pop_back()
 	check(Catalog.valid_deck(short_deck, true) and not Catalog.valid_deck(short_deck), "59 cards only count as a draft")
@@ -757,6 +762,7 @@ func _test_rules() -> void:
 	_test_frontier()
 	_test_chronicle()
 	_test_battle_mechanics()
+	_test_named_mechanics()
 	_test_airborne_blockers()
 	_test_olthoi_hive()
 	_test_graveyard()
@@ -771,6 +777,7 @@ func _test_rules() -> void:
 	_test_sleepless_forges()
 	_test_early_constructs()
 	_test_sanctum_equipment_stack()
+	_test_atamarr_workshop()
 	_test_alchemy_and_refit()
 	_test_array_and_dual_lands()
 	_test_drudge_horde()
@@ -779,15 +786,175 @@ func _test_rules() -> void:
 	_test_uncapped_player_health()
 	_test_graveyard_phases()
 	_test_jester_wagers()
-	if not failed: print("PASS 664 DAT card artworks, 47 decks, and alchemy, Hive, Construct, and campaign combat rules")
+	_test_tactical_duels()
+	if not failed: print("PASS 673 DAT card artworks, 48 decks, and alchemy, Hive, Construct, and campaign combat rules")
+
+func _test_deck_copy_limits() -> void:
+	var over_limit := Catalog.starter("Elysa")
+	over_limit.cards[over_limit.cards.find("drink")] = "force"
+	check(Catalog.is_deck_list(over_limit) and not Catalog.valid_deck(over_limit)
+		and "Force Bolt" in Catalog.deck_problem(over_limit), "a fifth Force Bolt can be kept in an editable list but cannot enter play")
+	var basic := Catalog.starter("Elysa")
+	basic.cards[basic.cards.find("drink")] = "lin"
+	check(basic.cards.count("lin") == 5 and Catalog.valid_deck(basic), "a fifth copy of an ordinary town is allowed")
+	for key in ["tou_tou", "tufa_menhir", "oolutanga_refuge", Catalog.Forge.RELAY]:
+		var nonbasic := Catalog.starter("Elysa")
+		for index in 5: nonbasic.cards[index] = key
+		check(not Catalog.valid_deck(nonbasic), "fifth nonbasic location rejected: " + key)
+		# The selected home is already on the table and stays outside the 60-card draw pile.
+		nonbasic.cards[4] = "lin"
+		nonbasic.home = key
+		check(Catalog.valid_deck(nonbasic), "four copies and a separate home are legal: " + key)
+	var profile := Progression.new()
+	check(profile.copies_available("lin") == 0 and profile.copies_available("grave_rat") == 0, "unearned copy exceptions stay locked")
+	profile.owned = {"lin": 1, "grave_rat": 1, "force": 54, "tou_tou": 2}
+	check(profile.copies_available("lin") == Catalog.DECK_SIZE and profile.copies_available("grave_rat") == Catalog.DECK_SIZE
+		and profile.copies_available("tou_tou") == 2, "unlocking a basic town or Grave Rat allows as many deck copies as fit")
+	var rats := Catalog.recipe(Catalog.GRAVE_RAT_DECK)
+	check(rats.cards.count("grave_rat") == 18 and Catalog.valid_deck(rats), "the Rat preset keeps its explicit 18-copy exception")
+	var store := DeckStore.new()
+	store.collection = profile
+	store.admin_collection = true
+	check(not store.can_play(over_limit), "admin ownership cannot override duel deck limits")
+	store.decks = [Catalog.starter("Elysa")]
+	store.current().cards.erase("drink")
+	check(not store.can_add_card("force") and store.can_add_card("lin"), "builder blocks the fifth spell even with an open slot and all cards")
+	var connection := Session.new()
+	root.add_child(connection)
+	connection.solo(over_limit)
+	check(connection.mode == "idle" and "Force Bolt" in connection.message, "solo entry point rejects the over-limit deck")
+	connection.host(over_limit, 0)
+	check(connection.mode == "idle" and "Force Bolt" in connection.message, "LAN hosting rejects the over-limit deck")
+	connection.host_online(over_limit, "wss://localhost")
+	check(connection.mode == "idle" and "Force Bolt" in connection.message, "online hosting rejects the over-limit deck before opening a room")
+	connection.free()
+	if not failed: print("PASS constructed copy limit, basic towns, Grave Rat, and duel entry points")
+
+func _test_tactical_duels() -> void:
+	var decks := [Catalog.starter("Elysa"), Catalog.starter("Gaerlan")]
+	var cards := Catalog.Tactics
+	var game := Rules.new()
+	game.start(decks, false, "", true)
+	var own: Dictionary = game.sides[0]
+	var foe: Dictionary = game.sides[1]
+	check(game.apply(0, "redraw", -1, "none", -1).is_empty() and own.hand.size() == 4 and own.deck.size() == 56
+		and not game.apply(0, "redraw", -1, "none", -1).is_empty(), "Opening Redraw gives one fewer card and can be used once")
+	own.hand = ["force", cards.DISPEL]
+	own.mana.blue = 4
+	foe.hand = [cards.DISPEL]
+	foe.mana.blue = 2
+	check(game.apply(0, "play", 0, "face", -1).is_empty() and game.decision_owner() == 1 and foe.health == 20,
+		"a regular spell waits for the opponent’s reaction")
+	var first: int = game.snapshot(0).chain[0].id
+	check(not game.apply(1, "play", 0, "spell", first + 100).is_empty(), "a forged spell target is rejected")
+	check(game.apply(1, "play", 0, "spell", first).is_empty() and game.decision_owner() == 0,
+		"opponent’s Dispel opens a response to the counterspell")
+	var counter: int = game.snapshot(0).chain.back().id
+	check(game.apply(0, "play", 0, "spell", counter).is_empty() and game.spell_chain.is_empty()
+		and foe.health == 17 and cards.DISPEL in foe.fallen and "force" in own.fallen,
+		"the newest Dispel resolves first and the original spell survives")
+	foe.hand = [cards.FLAME]
+	foe.mana.red = 2
+	own.hand = [cards.OMENS]
+	own.mana.blue = 1
+	own.deck = ["lin", "force", "archer"]
+	check(game.apply(0, "play", 0, "none", -1).is_empty() and game.decision_owner() == 1
+		and game.apply(1, "pass", -1, "none", -1).is_empty(), "passing lets a queued Foresee resolve")
+	check(game.snapshot(0).decision.get("card") == "lin" and not game.snapshot(1).decision.has("card")
+		and not game.apply(1, "omen_move", -1, "none", -1).is_empty(), "Foresee hides the top card and accepts only its owner’s choices")
+	check(game.apply(0, "omen_move", -1, "none", -1).is_empty() and game.apply(0, "omen_keep", -1, "none", -1).is_empty()
+		and own.hand == ["force"] and own.deck == ["archer", "lin"], "Foresee moves a card to the bottom and draws the next kept card")
+	foe.hand.clear()
+	own.mana.blue = 1
+	var buried: int = own.fallen.find(cards.OMENS)
+	check(not game.apply(0, "recast", buried, "none", -1).is_empty() and own.fallen[buried] == cards.OMENS,
+		"Recast requires its higher cost and rejects an underpayment")
+	own.mana.blue = 2
+	check(game.apply(0, "recast", buried, "none", -1).is_empty() and cards.OMENS in own.sealed and cards.OMENS not in own.fallen
+		and game.apply(0, "omen_keep", -1, "none", -1).is_empty() and game.apply(0, "omen_keep", -1, "none", -1).is_empty(),
+		"Recast pays its own cost, seals the card, and resolves Foresee again")
+	own.hand = [cards.WHISPERS]
+	own.mana.violet = 2
+	own.deck = ["flame", "lin", "force"]
+	check(game.apply(0, "play", 0, "none", -1).is_empty() and game.apply(0, "omen_move", -1, "none", -1).is_empty()
+		and game.apply(0, "omen_keep", -1, "none", -1).is_empty() and "flame" in own.fallen and "lin" in own.hand,
+		"Sift buries a card and draws a kept card")
+	own.field = [_test_unit("earth", 7, 5), null, null]
+	own.field[0].turn_trample = true
+	foe.field = [null, _test_unit("guard", 2, 2), _test_unit("scout", 2, 2)]
+	check(game.apply(0, "attack", -1, "none", 0).is_empty() and own.field[0].tapped and game.decision_owner() == 1
+		and game.snapshot(1).decision.legal == [1, 2], "the defender may intercept from either off-lane summon")
+	check(game.apply(1, "guard", -1, "own", 2).is_empty() and game.apply(1, "guard", -1, "own", 1).is_empty()
+		and game.apply(1, "lock_guards", -1, "none", -1).is_empty() and game.last_event.block_lanes == [2, 1]
+		and own.field[0].health == 1 and not own.field[0].ready and foe.field == [null, null, null]
+		and game.last_event.trample == 3 and foe.health == 14, "both blockers hit back and remaining Breakthrough reaches the player")
+	own.field[1] = _test_unit("guard", 2, 4)
+	own.field[2] = _test_unit("scout", 1, 3)
+	foe.field[0] = _test_unit("guard", 1, 4)
+	foe.field[0].tapped = true
+	foe.field[2] = _test_unit("scout", 1, 3)
+	foe.hand = [cards.SHIELD]
+	foe.mana.green = 1
+	check(game.apply(0, "attack", -1, "none", 1).is_empty() and game.snapshot(1).decision.legal == [2]
+		and game.apply(1, "guard", -1, "own", 2).is_empty() and game.apply(1, "lock_guards", -1, "none", -1).is_empty()
+		and game.snapshot(1).decision.combat, "tapped summons are ineligible and defenders may react after choosing blockers")
+	check(game.apply(1, "play", 0, "own", 2).is_empty() and foe.field[2].health == 3
+		and own.field[1].health == 3 and foe.field[2].guard_spent, "a pre-damage Barrier protects a blocking summon")
+	check(game.apply(0, "attack", -1, "none", 2).is_empty() and game.intercept.is_empty() and foe.health == 13,
+		"a blocker cannot intercept a second attack on the same turn")
+	own.hand = ["force"]
+	own.health = 2
+	own.mana.blue = 2
+	foe.hand = [cards.FLAME]
+	foe.mana.red = 2
+	check(game.apply(0, "play", 0, "face", -1).is_empty() and game.apply(1, "play", 0, "face", -1).is_empty()
+		and game.winner == 1 and game.snapshot(1).decision.is_empty(), "a lethal off-turn Reaction awards the defender the win")
+	if not failed: print("PASS Opening Redraw, Spell Chain, private Foresee and Sift, Recast, and off-lane double blocks")
+
+func _test_named_mechanics() -> void:
+	var localized := Catalog.display_mechanics("Haste, first strike, equipped, Ward 2. Flying Machine Plans. Asheron’s Crystal Ward.")
+	check(localized == "Rush, opening blow, fitted, Barrier 2. Flying Machine Plans. Asheron’s Crystal Ward.",
+		"Mechanic names use Siege terms and preserve proper card and deck names")
+	check(Catalog.hinted_rules("virindi_adjudicator").contains("[u]Spellfury[/u]")
+		and Catalog.hinted_rules("bronze_gauntlet_guardian").contains("[u]Bulwark[/u]")
+		and Catalog.hinted_rules("cold_shield").contains("[u]Barrier[/u]"),
+		"The two new feats and Barrier use the canonical hover definitions")
+
+	var game := Rules.new()
+	game.start([Catalog.starter("Elysa"), Catalog.starter("Gaerlan")], false)
+	var own := game.sides[0]
+	var foe := game.sides[1]
+	own.field[0] = _test_unit("bronze_gauntlet_guardian", 1, 4)
+	own.field[1] = _test_unit("virindi_adjudicator", 4, 5)
+	foe.field[0] = _test_unit("scout", 2, 2)
+	check(not Rules.can_attack(own.field[0]) and game.apply(0, "attack", -1, "none", 0) != "",
+		"Bulwark rejects an attack even while the defender is ready")
+
+	own.hand = ["force", "forge_iron_rivets", "edicts_quiddity", "scout", "lin"]
+	own.mana.blue = 10
+	own.mana.green = 4
+	foe.prepared_dispel = true
+	check(game.apply(0, "play", 0, "face", -1) == "" and foe.health == 20
+		and own.field[1].turn_attack == 1 and game.last_event.kind == "countered",
+		"Spellfury triggers on a spell even when Devour All Magic counters it")
+	check(game.apply(0, "play", 0, "none", -1) == "" and own.field[1].turn_attack == 2
+		and game.apply(0, "play", 0, "none", -1) == "" and own.field[1].turn_attack == 3,
+		"Playing artifacts and enchantments contributes to Spellfury")
+	check(game.apply(0, "play", 0, "own", 2) == "" and game.apply(0, "play", 0, "none", -1) == ""
+		and own.field[1].turn_attack == 3, "Playing a summon or location leaves Spellfury unchanged")
+	check(game.apply(0, "end", -1, "none", -1) == "" and own.field[1].get("turn_attack", 0) == 0,
+		"Spellfury expires when the active turn ends")
+	check(game.apply(1, "attack", -1, "none", 0) == "" and own.health == 20
+		and own.field[0].health == 2 and foe.field[0].health == 1,
+		"Bulwark still blocks and deals combat damage back")
 
 func _test_green_tanks_and_blackmire() -> void:
 	var wilds := Catalog.recipe("Holtburg Wilds")
 	var blackmire := Catalog.recipe("Blackmire Rising")
 	for key: String in ["plate_armoredillo", "hoary_mattekar", "dire_champion_monouga",
-			"adjas_gift", "adjas_intervention", "piercing_protection_other"]:
+			"piercing_protection_other", "adjas_intervention", "archer", "elysa_longbow", Catalog.Chronicle.DISPEL_POTION]:
 		check(key in wilds.cards, "Holtburg Wilds includes " + key)
-	for key: String in ["burun_ruuk_adherent", "burun_ruuk_shaman"]:
+	for key: String in ["burun_ruuk_lout", "burun_ruuk_ruffian", "burun_ruuk_shaman"]:
 		check(key in blackmire.cards and Catalog.creature_type(key) == "Burun", "Blackmire includes " + key)
 
 	var game := Rules.new()
@@ -898,7 +1065,7 @@ func _test_early_constructs() -> void:
 	for key: String in [golem, squire, phalanx]:
 		check(Catalog.is_artifact(key) and Catalog.is_construct(key) and sanctum.cards.count(key) == 2,
 			"The Sanctum preset includes the colorless artifact summon " + key)
-	check(prismwork.cards.count(squire) == 2 and prismwork.cards.count(phalanx) == 2, "Prismwork includes both Gear Knights")
+	check(prismwork.cards.count(squire) == 2 and prismwork.cards.count(phalanx) == 3, "Prismwork uses an extra cheap Skyguard Gear Knight")
 	var game := Rules.new()
 	game.start([sanctum, prismwork], false)
 	var own := game.sides[0]
@@ -966,6 +1133,49 @@ func _test_sanctum_equipment_stack() -> void:
 		and game.apply(0, "tap_shaman", 1, "none", -1) == "" and own.mana.green == 1
 		and not Rules.can_attack(own.field[1]) and game.apply(0, "tap_shaman", 1, "none", -1) != "",
 		"The Craftsmaster channels once while ready and spends its attack")
+
+func _test_atamarr_workshop() -> void:
+	var forge := Catalog.Forge
+	var deck := Catalog.recipe(forge.WORKSHOP_DECK)
+	for key: String in [forge.INFUSED_GEAR, forge.ATAMARR_AEGIS, forge.LARGE_CORE, forge.CONSTRUCTION]:
+		check(key in deck.cards, "Workshop includes " + key)
+		check(ResourceLoader.exists("res://assets/arena/card-item-%s.res" % Catalog.visual_key(key)),
+			"Workshop uses a DAT model for " + key)
+	var game := Rules.new()
+	game.start([deck, Catalog.starter("Elysa")], false)
+	var own := game.sides[0]
+	own.mana.blue = 30
+	own.mana.green = 1
+	own.hand = ["invading_copper_cog_squire", "guard", forge.INFUSED_GEAR, forge.INFUSED_GEAR,
+		forge.LARGE_CORE, forge.ATAMARR_AEGIS, forge.CONSTRUCTION, forge.CONSTRUCTION]
+	own.deck = ["force", "flame", "mayoi", "tufa"]
+	game.apply(0, "play", 0, "own", 0)
+	game.apply(0, "play", 0, "own", 1)
+	check(_play_and_equip(game, 0, 0, 1) and own.deck.size() == 4, "Infused Gear does not draw for a non-Construct")
+	check(game.apply(0, "equip", 0, "own", 0) == "" and own.deck.size() == 3,
+		"Infused Gear draws on its first fitting to a Construct")
+	check(game.apply(0, "equip", 0, "own", 1) == "" and game.apply(0, "equip", 0, "own", 0) == ""
+		and own.deck.size() == 3, "Refitting one Infused Gear cannot draw again")
+	check(_play_and_equip(game, 0, 0, 0) and _play_and_equip(game, 0, 0, 0), "Workshop fits a second gear and the Core")
+	var bearer: Dictionary = own.field[0]
+	check("Twin Blow" not in Rules.unit_feats(bearer), "Duplicate copies do not count as differently named gear")
+	check(_play_and_equip(game, 0, 0, 0) and bearer.ward == 2 and "Twin Blow" in Rules.unit_feats(bearer),
+		"The Aegis protects the geared bearer and supplies the third name for the Core")
+	game.apply(0, "end", -1, "none", -1)
+	game.apply(1, "end", -1, "none", -1)
+	var health: int = game.sides[1].health
+	check(game.apply(0, "attack", -1, "none", 0) == "" and game.sides[1].health == health - 2 * Rules.unit_attack(bearer),
+		"The Core delivers two strikes during a real attack")
+	own.mana.blue = 20
+	check(game.apply(0, "equip", 3, "own", 1) == "" and "Twin Blow" not in Rules.unit_feats(bearer)
+		and own.field[1].get("ward", 0) == 0, "Moving the Aegis breaks the set and grants no ward to a bare summon")
+	own.fallen = [forge.ATAMARR_AEGIS, forge.LARGE_CORE, "forge_golem_frame"]
+	check(game.apply(0, "play", 0, "none", -1) == "" and own.fallen == [forge.ATAMARR_AEGIS, "forge_golem_frame"]
+		and game.last_event.reclaimed == [forge.LARGE_CORE], "Construction skips the fallen summon and reclaims the latest Equipment")
+	own.fallen = ["forge_golem_frame"]
+	own.deck = ["force"]
+	check(game.apply(0, "play", 0, "none", -1) == "" and own.deck.is_empty() and game.last_event.drawn == 1,
+		"Construction draws if there is no Equipment in the graveyard")
 
 func _test_alchemy_and_refit() -> void:
 	var draught := Catalog.Chronicle.HEALTH_DRAUGHT
@@ -1508,15 +1718,15 @@ func _test_leyline_rules() -> void:
 		and game.snapshot(1).sides[0].equipment[0].color == "blue", "colorless casting spends any colors and publishes the tuned color")
 	check(game.apply(0, "tap_conduit", 0, "none", -1) == "" and own.mana.blue == 2
 		and game.apply(0, "tap_conduit", 0, "none", -1) != "", "a Conduit channels precisely two mana and exhausts")
-	check(game.apply(0, "play", 1, "own", 0) == "" and Rules.unit_attack(own.field[0]) == 2
+	check(game.apply(0, "play", 1, "own", 0) == "" and Rules.unit_attack(own.field[0]) == 3
 		and game.apply(0, "equip", 0, "own", 0) != "", "the Leyline helps K’nath that arrive later and stays standalone")
 	own.mana.violet = 10
 	check(game.apply(0, "play", 0, "conduit_color", 3) == "" and game.apply(0, "tap_conduit", 1, "none", -1) == ""
-		and Rules.unit_attack(own.field[0]) == 2, "multiple Conduits do not stack the turn bonus")
+		and Rules.unit_attack(own.field[0]) == 3, "multiple Conduits do not stack the turn bonus")
 	check(game.apply(0, "play", 0, "own", 1) == "" and Rules.mana_source_color(own, "tap_conduit", 0) == "blue"
 		and Rules.mana_source_color(own, "tap_conduit", 1) == "violet", "Mother readies both separate copies")
-	check(game.apply(0, "tap_conduit", 0, "none", -1) == "" and Rules.unit_attack(own.field[0]) == 2
-		and game.apply(0, "end", -1, "none", -1) == "" and Rules.unit_attack(own.field[0]) == 1, "extra channel pays out and the bonus expires")
+	check(game.apply(0, "tap_conduit", 0, "none", -1) == "" and Rules.unit_attack(own.field[0]) == 3
+		and game.apply(0, "end", -1, "none", -1) == "" and Rules.unit_attack(own.field[0]) == 2, "extra channel pays out and the bonus expires")
 	foe.hand = ["nullify_item_magic"]
 	foe.mana.blue = 2
 	check(game.apply(1, "play", 0, "foe_equipment", 1) == "" and own.fallen.has(Catalog.CONDUIT),
@@ -1634,10 +1844,10 @@ func _test_graveyard() -> void:
 	check(game.apply(0, "play", 0, "own", 0) == "" and game.apply(0, "play", 0, "own", 1) == "",
 		"Rats reinforce an occupied board")
 	check(Rules.unit_attack(own.field[0]) == 7 and Rules.unit_attack(own.field[2]) == 7
-		and own.field[0].max_health == 5 and own.field[0].health == 4, "shared attack counts all bodies and reinforcement preserves damage")
+		and own.field[0].max_health == 7 and own.field[0].health == 6, "shared attack counts all bodies and reinforcement preserves damage")
 	check(game.apply(0, "play", 0, "own", 0) != "" and own.hand[0] == "grave_rat", "four-rat pack cap leaves the fifth card in hand")
 	check(_play_and_equip(game, 0, 1, 2) and game.apply(0, "end", -1, "none", -1) == "", "equip Book of Eibhil")
-	foe.hand = ["portal_recall", "lightning_bolt"]
+	foe.hand = ["portal_recall", "lightning_arc"]
 	foe.mana.blue = 8
 	check(game.apply(1, "play", 0, "foe", 1) == "" and own.hand.count("grave_rat") == 3
 		and Rules.unit_attack(own.field[2]) == 7, "recall returns all copies and removes the reclaimed Rats’ attack bonus")
@@ -1653,7 +1863,7 @@ func _test_graveyard() -> void:
 	own = game.sides[0]
 	own.mana.violet = 6
 	own.hand = ["dericost_tome", "rytherans_apprentice"]
-	own.field[0] = _test_unit("grave_rat", 1, 2)
+	own.field[0] = _test_unit("grave_rat", 1, 4)
 	own.deck = ["dereth_graveyard", "skeleton_bone_knight", "nether_bolt", "grave_rat"]
 	check(_play_and_equip(game, 0, 0, 0) and game.last_event.milled == 3
 		and game.snapshot(1).sides[0].graveyard.size() == 3, "Tome mills three public cards into the owner's graveyard")
@@ -1915,15 +2125,28 @@ func _test_legacy_deck() -> void:
 	var legacy := DeckStore.new()
 	var cards := ["holtburg_menhir", "drudge_skulker", "cragstone_axe", "glenden", "drink", "rally"]
 	legacy.decks = [{"name": "My old deck", "home": "holtburg", "cards": cards + cards + cards + cards}]
+	var formerly_legal := Catalog.starter("Elysa")
+	formerly_legal.cards[formerly_legal.cards.find("drink")] = "force"
+	legacy.decks.append(formerly_legal)
 	legacy.save()
 	var restored := DeckStore.new()
 	restored.restore()
 	check(restored.decks == legacy.decks, "existing save keeps the same list, starting location, and order")
+	check(not restored.can_play(restored.decks[1]) and restored.import_account_deck(formerly_legal),
+		"over-limit saved and account lists remain editable")
+	restored.selected = 0
 	check(Catalog.valid_deck(restored.current(), true) and not Catalog.valid_deck(restored.current()), "old deck loads as a draft")
 	var saved_draft: Dictionary = restored.current().duplicate(true)
 	restored.add_recipe("Elysa starter")
 	check(restored.decks[0] == saved_draft and Catalog.valid_deck(restored.current()), "loading a new preset leaves the original draft intact")
-	if not failed: print("PASS 24-card save restored as an editable draft")
+	var profile := Progression.new()
+	profile.save_path = "user://old-starter-profile-%s.json" % OS.get_process_id()
+	profile.owned = {"royal_guardian": 1, "force": 8}
+	profile._save()
+	profile.restore([])
+	check(profile.supports(Catalog.starter("Elysa")) and profile.count("force") == 8,
+		"existing profiles can use the revised starter and retain earned collection copies")
+	if not failed: print("PASS legacy drafts, over-limit account decks, and revised starter cards")
 
 func ui() -> void:
 	root.min_size = Vector2i(1024, 640)
@@ -1957,13 +2180,21 @@ func ui() -> void:
 	check(not play.disabled, "complete deck can start")
 	add.pressed.emit()
 	check(main.store.current().cards.size() == 60 and add.disabled, "deck builder blocks additional copies at 60")
+	main.find_child("Remove_drink", true, false).pressed.emit()
+	check(add.disabled, "the fifth Force Bolt stays disabled with an open deck slot")
+	add.pressed.emit()
+	check(main.store.current().cards.size() == 59 and main.store.current().cards.count("force") == 4,
+		"the builder also rejects a fifth copy in its add handler")
+	search.text = Catalog.card_name("drink")
+	search.text_changed.emit(search.text)
+	main.find_child("Add_drink", true, false).pressed.emit()
 	var reload := DeckStore.new()
 	reload.restore()
 	check(reload.current().cards == main.store.current().cards, "saved edits survive a reload")
 	var builder := main.find_child("DeckBuilder", true, false)
 	var recipes := main.find_child("ExpansionDecks", true, false) as OptionButton
 	check(recipes.selected == 0, "preset menu starts on its prompt")
-	recipes.item_selected.emit(4)
+	recipes.item_selected.emit(Catalog.preset_names().find("Linvak Waters") + 1)
 	check(main.store.current().home == "hebian_to" and Catalog.valid_deck(main.store.current()), "preset adds a complete expansion deck")
 	search.text = ""
 	builder.kind_filter.select(4)
@@ -2657,6 +2888,9 @@ func battle_table() -> void:
 	own.field[1] = _test_unit("shadow_phantom", 2, 3)
 	own.field[1].ready = false
 	own.field[1].summoning = true
+	_seed_equipment(own, "enchanted_mnemosyne", 1)
+	_seed_equipment(own, "focusing_stone", -1)
+	_seed_equipment(foe, "atlan_sword", -1)
 	foe.field[0] = _test_unit("cinder", 1, 3)
 	foe.field[2] = _test_unit("frost", 3, 5)
 	foe.enchantments = ["strength_earth"]
@@ -2668,15 +2902,21 @@ func battle_table() -> void:
 	var enemy_lands := main.find_child("OpponentLands", true, false) as Control
 	var end_turn := main.find_child("EndTurn", true, false) as Button
 	var first_hand := main.find_child("Hand_0", true, false) as Button
-	check(enemy_lands.global_position.y < arena.global_position.y and player_lands.global_position.y > arena.global_position.y
-		and first_hand.global_position.y > player_lands.global_position.y, "the live arena sits between the two sets of cards")
+	var gear := main.find_child("PlayerEquipment", true, false) as Control
+	var right_summon := main.find_child("OwnLane_2", true, false) as Control
+	check(enemy_lands.global_position.y < arena.global_position.y and player_lands.global_position.y > arena.get_global_rect().end.y
+		and player_lands.get_parent().get_parent().name == "PlayerManaAndHand"
+		and gear.global_position.x >= right_summon.get_global_rect().end.x
+		and gear.find_child("Equip_0", true, false).find_child("Face", true, false) != null,
+		"mana sits along the bottom and the right shelf shows full equipment faces beside the arena")
 	var visible_bottom := root.get_visible_rect().end.y
-	check(end_turn.get_global_rect().end.y < visible_bottom and first_hand.get_global_rect().end.y < visible_bottom,
-		"the hand and end turn fit on the table")
+	var land_menu := player_lands.find_child("LandStack_violet", true, false) as Control
+	check(end_turn.get_global_rect().end.y < visible_bottom and first_hand.get_global_rect().end.y < visible_bottom
+		and land_menu.get_global_rect().end.y < visible_bottom, "the hand, end turn, and land stack controls fit on the table")
 	var attacker := main.find_child("OwnLane_0", true, false) as Button
 	var attacker_face := attacker.get_node("SummonFace") as Control
 	var land_face := player_lands.find_child("TapLand_0", true, false).get_node("Face") as Control
-	check(attacker_face.size.y * attacker_face.scale.y >= 138 and land_face.size.y * land_face.scale.y >= 122
+	check(attacker_face.size.y * attacker_face.scale.y >= 152 and land_face.size.y * land_face.scale.y >= 122
 		and first_hand.face.size.x >= 113 and arena.size.y >= 263, "the larger hand, summons and locations leave room for the fight")
 	check(attacker.get_theme_stylebox("normal") is StyleBoxEmpty and attacker.get_theme_stylebox("hover") is StyleBoxEmpty,
 		"summons have no rectangular lane backing")
@@ -2691,6 +2931,9 @@ func battle_table() -> void:
 	check(not blocker.disabled and blocker.get_node("SummonFace").outline_panel.visible,
 		"the opposing summon can be selected and its card is highlighted")
 	blocker.pressed.emit()
+	check(connection.view.decision.kind == "intercept" and connection.view.decision.seat == 1, "the defender is prompted on attack")
+	check(connection.game.apply(1, "lock_guards", -1, "none", -1).is_empty(), "the defender confirms the highlighted blocker")
+	connection._publish()
 	var tap: Tween = attacker_face.motion
 	check(connection.view.effect.kind == "attack" and own.field[0].tapped and not own.field[0].ready, "attacking spends the summon")
 	check(tap.is_running() and attacker_face.rotation_degrees == 0 and main.arena == arena, "the card turns while the same live scene plays the attack")
@@ -2722,6 +2965,7 @@ func battle_table() -> void:
 	_seed_equipment(own, "singularity_axe", 0)
 	foe.field[0].health = 1
 	check(connection.game.apply(0, "attack", -1, "none", 0) == "", "attack with Singularity Axe")
+	check(connection.game.apply(1, "lock_guards", -1, "none", -1).is_empty(), "confirm the axe’s blocker")
 	connection._publish()
 	check(connection.view.effect.singularity_ready and own.field[0].ready and attacker_face.motion != ready and attacker_face.motion.is_running(),
 		"an instant ready effect still shows a strike and returns upright")
@@ -2729,6 +2973,18 @@ func battle_table() -> void:
 	check(is_zero_approx(attacker_face.rotation_degrees), "the immediately readied summon ends upright")
 	main._open_battle_log()
 	check(main.log_text.text.contains("Singularity Axe"), "the detailed battle log remains accessible")
+	main.log_dialog.hide()
+	own.fallen.append(Catalog.Tactics.OMENS)
+	own.mana.blue = 2
+	own.deck = ["force", "tou_tou", "lin"]
+	connection._publish()
+	main._open_graveyards()
+	var recast := main.find_child("Recast_%d" % (own.fallen.size() - 1), true, false) as Button
+	if check(recast != null and not recast.disabled, "the local graveyard exposes an affordable Recast"):
+		recast.pressed.emit()
+		var omen := main.find_child("PrivateOmenCard", true, false) as Button
+		check(omen != null and omen.text == "Force Bolt" and main.arena == arena,
+			"Recast opens the private Foresee choice over the same arena")
 	if not failed: print("PASS battle table, live arena, summon orientation, and synchronized tap and ready animations")
 
 func frontier_preview() -> void:
@@ -3116,19 +3372,69 @@ func arena_preview() -> void:
 	if tracing != null: tracing.release()
 	if not failed: print("PASS Obsidian Span: 49 DAT landblocks, river, native combat clips, melee charge, spell shockwave, camera and cleanup")
 
+func tactical_network(hosting: bool, port: int, relay_target := "") -> void:
+	var connection := Session.new()
+	root.add_child(connection)
+	var guest_deck := Catalog.recipe("Quiddity Countermagic")
+	if hosting:
+		if relay_target.is_empty(): connection.host(Catalog.starter("Elysa"), port)
+		else:
+			connection.host_online(Catalog.starter("Elysa"), relay_target)
+			if not check(await until(func() -> bool: return not connection.invite.is_empty()), "relay opened a room"): return
+			print("TACTICS_INVITE ", connection.invite)
+	else:
+		if relay_target.is_empty(): connection.join(guest_deck, "127.0.0.1", port)
+		else: connection.join_online(guest_deck, "", relay_target)
+		var legal: Dictionary = connection.local_deck.duplicate(true)
+		for index in 5: connection.local_deck.cards[index] = "force"
+		if not check(await until(func() -> bool: return "4 copies of Force Bolt" in connection.message),
+			"the host rejects an over-limit deck received from another player"): return
+		check(connection.view.is_empty(), "an invalid remote deck never starts a game")
+		connection.local_deck = legal
+		if relay_target.is_empty(): connection._offer_deck.rpc_id(1, connection.PROTOCOL, legal.home, legal.cards)
+		else: connection._send_relay({"type": "deck", "protocol": connection.PROTOCOL, "deck": legal})
+	if not check(await until(func() -> bool: return not connection.view.is_empty()), "tactical peers connected"): return
+	var dispel: String = Catalog.Tactics.DISPEL
+	if hosting:
+		var own: Dictionary = connection.game.sides[0]
+		var foe: Dictionary = connection.game.sides[1]
+		own.hand = ["force"]
+		own.mana.blue = 2
+		own.field = [_test_unit("earth", 4, 6), null, null]
+		foe.hand = [dispel]
+		foe.mana.blue = 2
+		foe.field = [null, _test_unit("guard", 1, 2), _test_unit("scout", 1, 2)]
+		connection.request("play", 0, "face")
+		if not check(await until(func() -> bool: return "force" in own.fallen), "host received guest’s Dispel"): return
+		check(foe.health == 20 and dispel in foe.fallen, "host confirmed damage was countered")
+		connection.request("attack", -1, "none", 0)
+		if not check(await until(func() -> bool: return connection.view.effect.get("kind") == "attack"), "host received the guest’s blockers"): return
+		check(connection.view.effect.block_lanes == [1, 2] and own.field[0].health == 4, "host resolved both blockers")
+		await create_timer(.4).timeout
+	else:
+		if not check(await until(func() -> bool: return connection.view.get("decision", {}).get("kind") == "reaction"), "guest sees Spell Chain"): return
+		check(not connection.view.sides[0].has("hand") and connection.view.actor == 1, "guest sees priority with private opponent hand")
+		connection.request("play", 0, "spell", connection.view.chain[0].id)
+		if not check(await until(func() -> bool: return connection.view.get("decision", {}).get("kind") == "intercept"), "guest received the attack"): return
+		connection.request("guard", -1, "own", 1)
+		if not check(await until(func() -> bool: return connection.view.decision.get("selected") == [1]), "guest selected the first blocker"): return
+		connection.request("guard", -1, "own", 2)
+		if not check(await until(func() -> bool: return connection.view.decision.get("selected") == [1, 2]), "guest selected the second blocker"): return
+		connection.request("lock_guards")
+		if not check(await until(func() -> bool: return connection.view.effect.get("kind") == "attack"), "guest received resolved attack"): return
+		check(connection.view.effect.block_lanes == [1, 2] and connection.view.sides[0].field[0].health == 4,
+			"guest received the same attack outcome")
+	if not failed: print("PASS multiplayer Spell Chain and selected blockers")
+
 func network(role: String, port: int, relay_target := "") -> void:
 	var main := Main.instantiate()
 	root.add_child(main)
 	var connection: Node = main.session
 	var home := "linvak_menhir" if role == "host" else "tufa_menhir"
-	var card := "force" if role == "host" else "flame"
-	var cards := []
-	cards.resize(Catalog.DECK_SIZE)
-	cards.fill(card)
-	var selected := {"name": "%s QA deck" % role, "home": home, "cards": cards}
+	var selected := Catalog.starter("Elysa" if role == "host" else "Gaerlan")
+	selected.home = home
 	main.store.decks[main.store.selected] = selected
-	main.store.collection.owned[card] = Catalog.DECK_SIZE
-	main.store.collection.owned[home] = 1
+	_grant_test_collection(main)
 	main.battlefield = "tufa_menhir"
 	main.port = port
 	main.online_mode = not relay_target.is_empty()
@@ -3159,6 +3465,9 @@ func network(role: String, port: int, relay_target := "") -> void:
 	if role == "host":
 		await create_timer(.5).timeout
 		check(connection.view.revision == 0, "guest’s out-of-turn request rejected")
+		connection.game.sides[0].hand[0] = "force"
+		connection.game.sides[0].hand[1] = "force"
+		connection.game.sides[1].hand[0] = "flame"
 		connection.request("tap_land", 0)
 		check(connection.view.sides[0].tapped_towns == [true], "host land tap is public")
 		connection.request("play", 0, "face")

@@ -5,6 +5,7 @@ const Chronicle := Catalog.Chronicle
 const Forge := Catalog.Forge
 const Drudge := Catalog.Drudge
 const Grave := Catalog.Grave
+const Tactics := Catalog.Tactics
 const PHASE_ROUNDS := 2
 const STARTING_HEALTH := 20
 const POISON_LIMIT := 10
@@ -32,8 +33,14 @@ var winner := -1
 var reason := ""
 var log: Array[String] = []
 var last_event := {}
+var tactics_enabled := false
+var spell_chain: Array[Dictionary] = []
+var priority := -1
+var passes := 0
+var intercept := {}
+var omen := {}
 
-func start(decks: Array, guided_opening: bool, story_opponent := "") -> void:
+func start(decks: Array, guided_opening: bool, story_opponent := "", use_tactics := false) -> void:
 	sides.clear()
 	log.clear()
 	round_number = 1
@@ -43,6 +50,12 @@ func start(decks: Array, guided_opening: bool, story_opponent := "") -> void:
 	winner = -1
 	reason = ""
 	last_event.clear()
+	tactics_enabled = use_tactics
+	spell_chain.clear()
+	priority = -1
+	passes = 0
+	intercept.clear()
+	omen.clear()
 	for seat in 2:
 		var deck: Dictionary = decks[seat]
 		var name_text := "Elysa" if seat == 0 else "Gaerlan"
@@ -71,6 +84,7 @@ func start(decks: Array, guided_opening: bool, story_opponent := "") -> void:
 			"poison_ward": false,
 			"towns": [deck.home], "tapped_towns": [false], "played_town": false, "field": [null, null, null],
 			"hand": hand, "deck": stock, "fallen": [], "sealed": [], "night": false,
+			"redraw_open": use_tactics and story_opponent.is_empty(),
 			"martine_used": false, "enchantments": [], "equipment": [],
 		})
 	_begin_turn(0, false)
@@ -89,12 +103,32 @@ func snapshot(observer: int) -> Dictionary:
 		}
 		if seat == observer:
 			limited.hand = side.hand
+			limited.redraw_open = side.redraw_open
 		public_sides.append(limited.duplicate(true))
+	var public_chain: Array[Dictionary] = []
+	for spell: Dictionary in spell_chain:
+		public_chain.append({"id": spell.id, "seat": spell.seat, "card": spell.card})
+	var decision := {}
+	if not omen.is_empty():
+		decision = {"kind": omen.kind, "seat": omen.seat, "remaining": omen.remaining}
+		if omen.seat == observer: decision.card = sides[observer].deck[0]
+	elif not intercept.is_empty() and priority < 0:
+		decision = {"kind": "intercept", "seat": 1 - turn, "lane": intercept.lane,
+			"legal": _possible_guards(), "selected": intercept.selected.duplicate()}
+	elif priority >= 0:
+		decision = {"kind": "reaction", "seat": priority, "combat": not intercept.is_empty()}
 	return {"sides": public_sides, "turn": turn, "round": round_number, "revision": revision,
+		"actor": decision_owner(), "decision": decision, "chain": public_chain, "tactics": tactics_enabled,
 		"night": night, "phase_rounds": phase_rounds,
 		"winner": winner, "reason": reason, "log": log.duplicate(), "effect": last_event.duplicate()}
 
-static func card_reason(side: Dictionary, key: String, foe := {}) -> String:
+func decision_owner() -> int:
+	if not omen.is_empty(): return omen.seat
+	if priority >= 0: return priority
+	if not intercept.is_empty(): return 1 - turn
+	return turn
+
+static func card_reason(side: Dictionary, key: String, foe := {}, cost_override := -1) -> String:
 	if key == Catalog.CHICKEN: return "Chicken tokens are created by Hatch."
 	var card: Array = Catalog.CARDS[key]
 	var kind: String = card[2]
@@ -106,6 +140,8 @@ static func card_reason(side: Dictionary, key: String, foe := {}) -> String:
 		return "You already have a Dispel Potion prepared."
 	if key == Forge.REFIT and not side.field.any(_refit_target):
 		return "Fit Equipment to a friendly Construct with a printed cost of 2 or less first."
+	if key == Tactics.SHIELD and not side.field.any(func(unit: Variant) -> bool: return _can_improve_ward(unit, 2)):
+		return "Choose a friendly summon with a weaker Barrier."
 	if key == "might_of_the_lugians" and side.field.count(null) == side.field.size():
 		return "Summon a friendly unit first."
 	if key == "scatter_feed" and _hatch_lane(side) == -1:
@@ -120,7 +156,7 @@ static func card_reason(side: Dictionary, key: String, foe := {}) -> String:
 		return "You already have a New Singularity Array in play."
 	if card[1] in Catalog.COLORS and int(side.mana.get(card[1], 0)) == 0 and not array_active(side, foe):
 		return "Tap a source for at least 1 %s mana." % card[1]
-	var cost := cast_cost(side, key, foe)
+	var cost := cost_override if cost_override >= 0 else cast_cost(side, key, foe)
 	if _total_mana(side) < cost:
 		return "Tap sources until you have %d total mana." % cost
 	if kind == "unit":
@@ -164,8 +200,8 @@ static func plays_without_target(key: String) -> bool:
 	return Catalog.CARDS[key][2] in ["town", "rally", "enchantment", "artifact"] \
 		or key in ["flame_wave", "regeneration_other", "mana_renewal", "might_of_the_lugians", "devour_all_magic_other",
 			"scatter_feed", "huge_snowball", "snow_pie", "silvery_mysterious_key", "green_mire_directions",
-			"forge_node_echo", "forge_temper_line", Forge.SALVAGE, Drudge.PLANS, \
-			Grave.BONES, Grave.SEAL, Grave.EVENSONG, Grave.MARBLES, Grave.WILD] \
+			"forge_node_echo", "forge_temper_line", Forge.SALVAGE, Forge.CONSTRUCTION, Drudge.PLANS, \
+			Grave.BONES, Grave.SEAL, Grave.EVENSONG, Grave.MARBLES, Grave.WILD, Tactics.OMENS, Tactics.WHISPERS] \
 		or Chronicle.SORCERY_EFFECTS.get(key, [""])[0] in CHRONICLE_GLOBAL_SPELLS
 
 static func _spent_this_turn(unit: Variant) -> bool:
@@ -180,6 +216,7 @@ static func _refit_target(unit: Variant) -> bool:
 
 static func target_is_legal(own: Dictionary, foe: Dictionary, key: String, zone: String, lane: int) -> bool:
 	var kind: String = Catalog.CARDS[key][2]
+	if key == Tactics.DISPEL: return zone == "spell" and lane >= 0
 	if key == Catalog.CONDUIT: return zone == "conduit_color" and lane >= 0 and lane < Catalog.COLORS.size()
 	if plays_without_target(key): return zone == "none" and lane == -1
 	if kind == "damage" and zone == "face": return lane == -1
@@ -188,6 +225,7 @@ static func target_is_legal(own: Dictionary, foe: Dictionary, key: String, zone:
 		if zone == "foe_enchantment" and key in ENCHANTMENT_TARGETS: return lane < foe.enchantments.size()
 		return key in ARTIFACT_TARGETS and is_battlefield_artifact(foe, own, zone, lane)
 	if lane < 0 or lane > 2: return false
+	if key == Tactics.SHIELD: return zone == "own" and _can_improve_ward(own.field[lane], 2)
 	if key == Forge.REFIT: return zone == "own" and _refit_target(own.field[lane])
 	if key == "forge_stasis_lattice": return zone == "foe" and _stasis_target(foe.field[lane])
 	if key in Catalog.FIRE_INFUSIONS: return zone == "own" and not _infusion_blade(own.field[lane], key).is_empty()
@@ -321,27 +359,48 @@ func _tap_mana(side: Dictionary, action: String, index: int, color: String, even
 func apply(seat: int, action: String, index: int, zone: String, lane: int) -> String:
 	if winner != -1:
 		return "The duel has ended."
-	if turn != seat:
-		return "It is the other player’s turn."
+	if decision_owner() != seat:
+		return "Wait for the other player’s move."
 	var side := sides[seat]
 	var foe := sides[1 - seat]
 	var event := {"seat": seat, "lane": lane, "zone": zone}
+	if not omen.is_empty() and action not in ["omen_keep", "omen_move"]:
+		return "Finish reading the top cards first."
+	if priority >= 0 and action not in ["play", "pass", "tap_land", "tap_shaman", "tap_stone", "tap_conduit"] and omen.is_empty():
+		return "Pass or play a Reaction."
+	if not intercept.is_empty() and priority < 0 and action not in ["guard", "lock_guards"] and omen.is_empty():
+		return "Choose your blockers first."
 	match action:
-		"play":
-			if index < 0 or index >= side.hand.size():
-				return "That card is no longer in your hand."
-			var key: String = side.hand[index]
-			var error := card_reason(side, key, foe)
-			if error != "":
-				return error
-			if not target_is_legal(side, foe, key, zone, lane):
-				return "Choose a valid target."
-			var card: Array = Catalog.CARDS[key]
-			event.kind = card[2]
-			event.card = key
-			if card[2] in ["damage", "heal", "boost"]:
-				event.amount = card[4]
-			_play(side, foe, index, zone, lane, event)
+		"play", "recast":
+			var error := _cast(seat, index, zone, lane, action == "recast", event)
+			if not error.is_empty(): return error
+		"redraw":
+			if not side.redraw_open or not spell_chain.is_empty(): return "The opening redraw is over."
+			var count := maxi(0, side.hand.size() - 1)
+			side.deck = _shuffle(side.deck + side.hand)
+			side.hand = side.deck.slice(0, count)
+			side.deck = side.deck.slice(count)
+			event.kind = "redraw"
+			_note("%s redrew their opening hand." % side.name)
+		"pass":
+			if priority < 0: return "There is no response to pass."
+			event.kind = "priority"
+			_pass_priority()
+			_advance_chain(event)
+		"omen_keep", "omen_move":
+			if omen.is_empty(): return "There are no cards to examine."
+			event.kind = "omen"
+			_finish_omen_card(action == "omen_keep", event)
+		"guard":
+			if intercept.is_empty() or priority >= 0 or lane not in _possible_guards(): return "Choose an eligible blocker."
+			if lane in intercept.selected: intercept.selected.erase(lane)
+			elif intercept.selected.size() < 2: intercept.selected.append(lane)
+			else: return "Choose up to two blockers."
+			event.kind = "guard"
+		"lock_guards":
+			if intercept.is_empty() or priority >= 0: return "There is no attack to block."
+			event.kind = "guard"
+			_lock_guards(event)
 		"equip":
 			if zone != "own" or lane < 0: return "Choose a friendly summon."
 			var error := equip_reason(side, index, lane)
@@ -357,12 +416,16 @@ func apply(seat: int, action: String, index: int, zone: String, lane: int) -> St
 			var unit: Dictionary = side.field[lane]
 			event.kind = "attack"
 			event.card = unit.key
-			_attack(side, foe, lane, event)
+			if tactics_enabled: _offer_intercept(lane, event)
+			else: _attack(side, foe, lane, event)
 		"end":
 			side.mana = _mana_pool()
 			side.erase("leyfed")
 			for enemy: Variant in foe.field:
-				if enemy != null: enemy.erase("imperil")
+				if enemy != null:
+					enemy.erase("imperil")
+					enemy.erase("guard_spent")
+					if tactics_enabled: enemy.erase("turn_attack")
 			for unit: Variant in side.field:
 				if unit == null: continue
 				unit.erase("turn_attack")
@@ -391,14 +454,20 @@ func apply(seat: int, action: String, index: int, zone: String, lane: int) -> St
 	_refresh_snowmen(foe)
 	_refresh_reed_crew(side)
 	_refresh_reed_crew(foe)
+	if seat == turn and action in ["play", "recast", "redraw", "equip", "attack", "tap_land", "tap_shaman", "tap_stone", "tap_conduit"]:
+		side.redraw_open = false
+	if action == "end": side.redraw_open = false
 	revision += 1
 	event.id = revision
 	last_event = event
 	return ""
 
-func computer_action() -> Array:
-	var foe := sides[0]
-	var actual := sides[1]
+func computer_action(seat := 1) -> Array:
+	if tactics_enabled:
+		var special := _computer_tactics(seat)
+		if not special.is_empty(): return special
+	var foe := sides[1 - seat]
+	var actual := sides[seat]
 	var side := actual.duplicate()
 	side.mana = actual.mana.duplicate()
 	var taps := _available_mana_taps(actual)
@@ -510,6 +579,14 @@ func computer_action() -> Array:
 		if key == "forge_node_echo" and weight < 21:
 			best = ["play", index, "none", -1]
 			weight = 21
+		if key == Forge.CONSTRUCTION:
+			var value := 26 if _reclaim_index(side, true) >= 0 else (14 if not side.deck.is_empty() else -1000)
+			if value > weight:
+				best = ["play", index, "none", -1]
+				weight = value
+		if key in [Tactics.OMENS, Tactics.WHISPERS] and side.deck.size() >= 2 and not foe.prepared_dispel and weight < 22:
+			best = ["play", index, "none", -1]
+			weight = 22
 		if key == "forge_temper_line":
 			var value := 10
 			for ally: Variant in side.field:
@@ -599,6 +676,8 @@ func computer_action() -> Array:
 				if key == "asheron_legend" and enemy != null and not enemy.has("skip_ready"): value += 10
 			if card[2] == "heal" and ally != null and ally.health < ally.max_health:
 				value = 12 + mini(card[4], ally.max_health - ally.health) * 5
+			if key == Tactics.SHIELD and _can_improve_ward(ally, 2) and enemy != null:
+				value = 19 + unit_attack(enemy)
 			if key == Forge.REFIT and not foe.prepared_dispel and _refit_target(ally):
 				value = 45 - unit_attack(ally) * 4 if "forge_golem_frame" in side.deck else 10 - unit_attack(ally) * 4
 			if card[2] == "boost" and ally != null and ally.ready:
@@ -648,6 +727,12 @@ func computer_action() -> Array:
 			if item.key == Forge.MAUL: value += 4 * ally.get("equipment", []).size()
 			if item.key == "quiddity_orb" and side.deck.size() >= 2: value += 9
 			if item.key == "aetherium_power_core" and Catalog.creature_type(ally.key) == "Gear Knight": value += 8
+			if item.key == Forge.INFUSED_GEAR and not item.get("primed", false) and _is_construct_summon(ally): value += 8
+			if item.key == Forge.ATAMARR_AEGIS and not ally.get("equipment", []).is_empty() and _can_improve_ward(ally, 2): value += 8
+			if _is_construct_summon(ally) and (item.key == Forge.LARGE_CORE or _equipment_count(ally, Forge.LARGE_CORE) > 0):
+				var equipment_types := _equipment_types(ally)
+				if Catalog.card_name(item.key) not in equipment_types and equipment_types.size() < Forge.CORE_EQUIPMENT_TYPES:
+					value += 14 if equipment_types.size() + 1 == Forge.CORE_EQUIPMENT_TYPES else 5
 			if item.key == Catalog.LOST_LIGHT_SWORD and ally.key == Catalog.LOST_LIGHT_GUARDIAN: value += 10
 			if item.key == Catalog.ICE_TACHI and foe.field[lane] != null: value += 9
 			if ally.key in Catalog.TEMPERED_GOLEMS: value += 7
@@ -692,6 +777,70 @@ func computer_action() -> Array:
 		if result[2] > 0 or (survive and result[1] > 0) or (kill and Catalog.CARDS[unit.key][3] <= Catalog.CARDS[blocker.key][3]):
 			return ["attack", -1, "none", lane]
 	return ["end", -1, "none", -1]
+
+func _computer_tactics(seat: int) -> Array:
+	var side := sides[seat]
+	var foe := sides[1 - seat]
+	if not omen.is_empty():
+		var card: Array = Catalog.CARDS[side.deck[0]]
+		var keep: bool = (card[2] == "town") == (side.towns.size() < 4)
+		return ["omen_keep" if keep else "omen_move", -1, "none", -1]
+	if priority >= 0:
+		var candidate := _computer_reaction(seat, side, foe)
+		return candidate if not candidate.is_empty() else ["pass", -1, "none", -1]
+	if not intercept.is_empty():
+		var attacker: Dictionary = foe.field[intercept.lane]
+		var options := _possible_guards()
+		for lane: int in options:
+			if lane in intercept.selected: continue
+			if intercept.selected.is_empty() and unit_attack(attacker) > 0:
+				return ["guard", -1, "own", lane]
+			if intercept.selected.size() == 1:
+				var first: Dictionary = side.field[intercept.selected[0]]
+				var other: Dictionary = side.field[lane]
+				if unit_attack(first) < attacker.health and unit_attack(first) + unit_attack(other) >= attacker.health:
+					return ["guard", -1, "own", lane]
+		return ["lock_guards", -1, "none", -1]
+	if side.redraw_open and not side.hand.any(Catalog.is_home):
+		return ["redraw", -1, "none", -1]
+	for index in side.fallen.size():
+		var key: String = side.fallen[index]
+		if Tactics.RECAST_COSTS.has(key) and side.deck.size() > 3 and _total_mana(side) >= Tactics.RECAST_COSTS[key] \
+			and card_reason(side, key, foe).is_empty():
+			return ["recast", index, "none", -1]
+	return []
+
+func _computer_reaction(seat: int, side: Dictionary, foe: Dictionary) -> Array:
+	for index in range(spell_chain.size() - 1, -1, -1):
+		var spell := spell_chain[index]
+		if spell.seat != seat and spell.card != Tactics.DISPEL and Tactics.DISPEL in side.hand:
+			var reply := _mana_then_react(side, foe, Tactics.DISPEL, "spell", spell.id)
+			if not reply.is_empty(): return reply
+	if not intercept.is_empty() and Tactics.SHIELD in side.hand:
+		if turn != seat:
+			for guard: Dictionary in intercept.guards:
+				if is_same(side.field[guard.lane], guard.unit) and _can_improve_ward(guard.unit, 2):
+					var reply := _mana_then_react(side, foe, Tactics.SHIELD, "own", guard.lane)
+					if not reply.is_empty(): return reply
+		elif _can_improve_ward(side.field[intercept.lane], 2):
+			return _mana_then_react(side, foe, Tactics.SHIELD, "own", intercept.lane)
+	if Tactics.FLAME in side.hand and foe.health <= 2:
+		return _mana_then_react(side, foe, Tactics.FLAME, "face", -1)
+	return []
+
+func _mana_then_react(side: Dictionary, foe: Dictionary, key: String, zone: String, target: int) -> Array:
+	var taps := _available_mana_taps(side)
+	var color: String = Catalog.CARDS[key][1]
+	var potential := _total_mana(side)
+	for tap: Dictionary in taps: potential += int(tap.get("amount", 1))
+	if potential < cast_cost(side, key, foe): return []
+	if side.mana[color] == 0 and not array_active(side, foe):
+		for tap: Dictionary in taps:
+			if color in tap.get("colors", [tap.color]): return _tap_choice(tap, color)
+		return []
+	if _total_mana(side) < cast_cost(side, key, foe) and not taps.is_empty():
+		return _tap_choice(taps[0], taps[0].color)
+	return ["play", side.hand.find(key), zone, target]
 
 static func _chronicle_spell_choice(key: String, side: Dictionary, foe: Dictionary) -> Array:
 	var action: String = Chronicle.SORCERY_EFFECTS[key][0]
@@ -858,16 +1007,42 @@ func _tick_curses(foe: Dictionary, event: Dictionary) -> void:
 		_note("Destructive Curse dealt %d damage to %s." % [dealt, Catalog.card_name(unit.key)])
 		_remove_fallen(foe, lane, event)
 
-func _play(side: Dictionary, foe: Dictionary, index: int, zone: String, lane: int, event: Dictionary) -> void:
-	var key: String = side.hand.pop_at(index)
+func _cast(seat: int, index: int, zone: String, lane: int, recasting: bool, event: Dictionary) -> String:
+	var side := sides[seat]
+	var foe := sides[1 - seat]
+	var source: Array = side.fallen if recasting else side.hand
+	if index < 0 or index >= source.size(): return "That card is no longer available."
+	var key: String = source[index]
+	if priority >= 0 and key not in Tactics.REACTIONS: return "Only Reactions can answer a pending move."
+	if recasting and (not tactics_enabled or not Tactics.RECAST_COSTS.has(key)): return "That spell cannot be Recast."
+	var cost := 0
+	if recasting: cost = Tactics.RECAST_COSTS[key]
+	elif not Catalog.is_home(key): cost = cast_cost(side, key, foe)
+	var error := card_reason(side, key, foe, cost)
+	if not error.is_empty(): return error
+	if not target_is_legal(side, foe, key, zone, lane): return "Choose a valid target."
+	if key == Tactics.DISPEL and _chain_target(lane, seat) < 0: return "Choose an opposing spell in the Spell Chain."
+	if priority >= 0 and spell_chain.size() >= Tactics.MAX_CHAIN: return "The Spell Chain is full. Pass to let it resolve."
+	source.remove_at(index)
+	event.card = key
+	event.kind = Catalog.CARDS[key][2]
+	if recasting:
+		side.sealed.append(key)
+		event.recast = true
+	if not Catalog.is_home(key): _pay_cast(side, key, cost, event)
+	if tactics_enabled and event.kind in SPELL_KINDS:
+		spell_chain.append({"id": revision + 1, "seat": seat, "card": key, "zone": zone, "lane": lane,
+			"event": event.duplicate(), "target": _cast_target(side, foe, zone, lane), "recast": recasting})
+		event.kind = "chain"
+		_note("%s added %s to the Spell Chain." % [side.name, Catalog.card_name(key)])
+		_open_responses(1 - seat, event)
+	else:
+		_resolve_card(side, foe, key, zone, lane, event)
+	return ""
+
+func _pay_cast(side: Dictionary, key: String, cost: int, event: Dictionary) -> void:
 	var card: Array = Catalog.CARDS[key]
-	if card[2] == "town":
-		side.towns.append(key)
-		side.tapped_towns.append(false)
-		side.played_town = true
-		_note("%s established %s." % [side.name, card[0]])
-		return
-	var remaining := cast_cost(side, key, foe)
+	var remaining := cost
 	if card[1] in Catalog.COLORS:
 		if side.mana[card[1]] > 0:
 			side.mana[card[1]] -= 1
@@ -882,6 +1057,20 @@ func _play(side: Dictionary, foe: Dictionary, index: int, zone: String, lane: in
 		_note("%s paid %s mana for %s’s Confluence." % [side.name, pair, card[0]])
 	if key in Forge.PRISMWORK: remaining = _pay_prismwork(side, remaining, event)
 	_pay_generic(side, remaining)
+	if card[2] != "unit":
+		for ally: Variant in side.field:
+			if ally != null and "Spellfury" in unit_feats(ally):
+				ally.turn_attack = int(ally.get("turn_attack", 0)) + 1
+
+func _resolve_card(side: Dictionary, foe: Dictionary, key: String, zone: String, lane: int, event: Dictionary) -> void:
+	var card: Array = Catalog.CARDS[key]
+	if card[2] == "town":
+		side.towns.append(key)
+		side.tapped_towns.append(false)
+		side.played_town = true
+		_note("%s established %s." % [side.name, card[0]])
+		return
+	if card[2] in ["damage", "heal", "boost"]: event.amount = card[4]
 	if foe.get("prepared_dispel", false) and card[2] in SPELL_KINDS:
 		foe.prepared_dispel = false
 		event.kind = "countered"
@@ -980,6 +1169,148 @@ func _play(side: Dictionary, foe: Dictionary, index: int, zone: String, lane: in
 		"sorcery":
 			_play_sorcery(side, foe, key, lane, event)
 
+static func _cast_target(side: Dictionary, foe: Dictionary, zone: String, lane: int) -> Variant:
+	if lane < 0: return null
+	match zone:
+		"own": return side.field[lane]
+		"foe": return foe.field[lane]
+		"foe_equipment": return foe.equipment[lane]
+		"foe_enchantment": return foe.enchantments[lane]
+		"foe_land": return foe.towns[lane]
+		_: return null
+
+func _chain_target(id: int, seat: int) -> int:
+	return spell_chain.find_custom(func(spell: Dictionary) -> bool: return spell.id == id and spell.seat != seat)
+
+func _open_responses(seat: int, event: Dictionary) -> void:
+	priority = seat
+	passes = 0
+	_advance_chain(event)
+
+func _pass_priority() -> void:
+	passes += 1
+	priority = 1 - priority
+
+func _can_react(seat: int) -> bool:
+	if spell_chain.size() >= Tactics.MAX_CHAIN: return false
+	var side := sides[seat]
+	var foe := sides[1 - seat]
+	var taps := _available_mana_taps(side)
+	var available := _total_mana(side)
+	for tap: Dictionary in taps: available += int(tap.get("amount", 1))
+	for key: String in Tactics.REACTIONS:
+		if key not in side.hand or available < cast_cost(side, key, foe): continue
+		if key == Tactics.DISPEL and not spell_chain.any(func(spell: Dictionary) -> bool: return spell.seat != seat): continue
+		if key == Tactics.SHIELD and not side.field.any(func(unit: Variant) -> bool: return _can_improve_ward(unit, 2)): continue
+		var color: String = Catalog.CARDS[key][1]
+		if array_active(side, foe) or side.mana[color] > 0 or taps.any(
+			func(tap: Dictionary) -> bool: return color in tap.get("colors", [tap.color])
+		): return true
+	return false
+
+func _advance_chain(event: Dictionary) -> void:
+	while winner < 0 and priority >= 0 and omen.is_empty():
+		if passes >= 2:
+			priority = -1
+			if spell_chain.is_empty():
+				if not intercept.is_empty(): _resolve_intercept(event)
+				return
+			_resolve_spell(spell_chain.pop_back(), event)
+			if not spell_chain.is_empty() or not intercept.is_empty():
+				priority = turn
+				passes = 0
+		elif _can_react(priority):
+			return
+		else:
+			_pass_priority()
+
+func _resolve_spell(spell: Dictionary, event: Dictionary) -> void:
+	var side := sides[spell.seat]
+	var foe := sides[1 - spell.seat]
+	var key: String = spell.card
+	event.clear()
+	event.merge(spell.event)
+	var valid := target_is_legal(side, foe, key, spell.zone, spell.lane)
+	if valid and spell.target != null:
+		valid = is_same(spell.target, _cast_target(side, foe, spell.zone, spell.lane))
+	if not valid:
+		event.kind = "fizzled"
+		_note("%s lost its target." % Catalog.card_name(key))
+	else:
+		_resolve_card(side, foe, key, spell.zone, spell.lane, event)
+	if not spell.recast and (event.kind != "enchantment" or not valid): side.fallen.append(key)
+
+func _begin_omen(side: Dictionary, key: String, event: Dictionary) -> void:
+	if not tactics_enabled:
+		if not side.deck.is_empty():
+			side.hand.append(side.deck.pop_front())
+			event.drawn = 1
+		return
+	if not side.deck.is_empty():
+		omen = {"seat": sides.find(side), "kind": "foresee" if key == Tactics.OMENS else "sift",
+			"remaining": mini(2, side.deck.size()), "kept": []}
+		event.kind = "omen"
+
+func _finish_omen_card(keep: bool, event: Dictionary) -> void:
+	var side := sides[omen.seat]
+	var key: String = side.deck.pop_front()
+	if keep: omen.kept.append(key)
+	elif omen.kind == "sift": side.fallen.append(key)
+	else: side.deck.append(key)
+	omen.remaining -= 1
+	if omen.remaining > 0: return
+	side.deck = omen.kept + side.deck
+	if side.deck.is_empty():
+		_finish(1 - int(omen.seat), "%s cannot draw a card." % side.name)
+	else:
+		side.hand.append(side.deck.pop_front())
+		event.drawn = 1
+	omen.clear()
+	_advance_chain(event)
+
+func _possible_guards() -> Array[int]:
+	var result: Array[int] = []
+	var attacker: Variant = sides[turn].field[intercept.lane]
+	if attacker == null: return result
+	var enemy: Array = sides[1 - turn].field
+	for position in enemy.size():
+		var unit: Variant = enemy[position]
+		if unit != null and not unit.get("guard_spent", false) and not unit.get("tapped", false) \
+			and lane_blocker(attacker, unit) != null:
+			result.append(position)
+	return result
+
+func _offer_intercept(lane: int, event: Dictionary) -> void:
+	var attacker: Dictionary = sides[turn].field[lane]
+	_mark_attacking(attacker, "Watchful" in unit_feats(attacker))
+	intercept = {"lane": lane, "attacker": attacker, "selected": [], "guards": []}
+	var choices := _possible_guards()
+	if lane in choices: intercept.selected.append(lane)
+	event.kind = "guard"
+	if choices.is_empty(): _lock_guards(event)
+
+func _lock_guards(event: Dictionary) -> void:
+	var foe := sides[1 - turn]
+	for position: int in intercept.selected:
+		var unit: Dictionary = foe.field[position]
+		unit.guard_spent = true
+		intercept.guards.append({"lane": position, "unit": unit})
+	_open_responses(1 - turn, event)
+
+func _resolve_intercept(event: Dictionary) -> void:
+	var side := sides[turn]
+	var foe := sides[1 - turn]
+	var lane: int = intercept.lane
+	var attacker: Variant = side.field[lane]
+	var guards: Array = intercept.guards.filter(func(guard: Dictionary) -> bool: return is_same(guard.unit, foe.field[guard.lane]))
+	var was_blocked: bool = not intercept.guards.is_empty()
+	var valid := is_same(attacker, intercept.attacker)
+	intercept.clear()
+	if not valid: return
+	event.clear()
+	event.merge({"kind": "attack", "card": attacker.key, "seat": turn, "lane": lane, "zone": "none"})
+	_attack(side, foe, lane, event, guards, was_blocked)
+
 func _pay_generic(side: Dictionary, amount: int) -> void:
 	for _mana in amount:
 		var richest: String = Catalog.COLORS[0]
@@ -1023,7 +1354,8 @@ func _equip(side: Dictionary, foe: Dictionary, index: int, lane: int, event: Dic
 	_note("%s equipped %s with %s." % [side.name, Catalog.card_name(unit.key), card[0]])
 	if key in ["enchanted_mnemosyne", "house_mhoire_shield", "aetherium_power_core", "cold_shield", "superior_shield", "forge_platinum_signet"] \
 		or "white_fire_infusion" in item.get("fire_infusions", []) \
-		or (key == "mosswart_war_paint" and Catalog.creature_type(unit.key) == "Mosswart"):
+		or (key == "mosswart_war_paint" and Catalog.creature_type(unit.key) == "Mosswart") \
+		or (key == Forge.ATAMARR_AEGIS and unit.equipment.size() > 1):
 		unit.ward = maxi(2, int(unit.get("ward", 0)))
 		event.warded = true
 	if key == Catalog.ICE_TACHI and foe.field[lane] != null and not item.get("used", false):
@@ -1032,11 +1364,12 @@ func _equip(side: Dictionary, foe: Dictionary, index: int, lane: int, event: Dic
 		event.tachi_bound = true
 	if item.get("primed", false): return
 	if key == "aetherium_power_core" and Catalog.creature_type(unit.key) != "Gear Knight": return
+	if key == Forge.INFUSED_GEAR and not _is_construct_summon(unit): return
 	item.primed = true
 	match key:
 		"eibhil_page": _recover_fallen(side)
 		"dericost_tome": event.milled = _mill(side, 3)
-		"quiddity_orb", "ben_ten_crystal", "aetherium_power_core":
+		"quiddity_orb", "ben_ten_crystal", "aetherium_power_core", Forge.INFUSED_GEAR:
 			var drawn := mini(2 if key == "quiddity_orb" else 1, side.deck.size())
 			for _draw in drawn: side.hand.append(side.deck.pop_front())
 			event.drawn = drawn
@@ -1391,6 +1724,21 @@ func _play_sorcery(side: Dictionary, foe: Dictionary, key: String, lane: int, ev
 	var card: Array = Catalog.CARDS[key]
 	var amount := int(card[4]) if card.size() > 4 else 0
 	match key:
+		Tactics.OMENS, Tactics.WHISPERS:
+			_begin_omen(side, key, event)
+		Tactics.SHIELD:
+			_ward_lane(side, lane, 2, event)
+		Tactics.DISPEL:
+			var target := _chain_target(lane, sides.find(side))
+			if target < 0:
+				event.kind = "fizzled"
+				return
+			var removed: Dictionary = spell_chain.pop_at(target)
+			if not removed.recast: sides[removed.seat].fallen.append(removed.card)
+			event.kind = "countered"
+			event.card = removed.card
+			event.seat = removed.seat
+			_note("%s’s Dispel Weave countered %s." % [side.name, Catalog.card_name(removed.card)])
 		Forge.REFIT:
 			var retired: Dictionary = side.field[lane]
 			retired.health = 0
@@ -1473,6 +1821,11 @@ func _play_sorcery(side: Dictionary, foe: Dictionary, key: String, lane: int, ev
 			_disrupt_permanent(side, foe, key, lane, event)
 		"forge_node_echo":
 			_reclaim_artifact(side, event)
+		Forge.CONSTRUCTION:
+			if not _reclaim_artifact(side, event, true) and not side.deck.is_empty():
+				side.hand.append(side.deck.pop_front())
+				event.drawn = 1
+				_note("%s drew a card with %s." % [side.name, card[0]])
 		Forge.SALVAGE:
 			event.drawn = mini(amount, side.deck.size())
 			for _card in event.drawn: side.hand.append(side.deck.pop_front())
@@ -1730,24 +2083,28 @@ func _wager(side: Dictionary, foe: Dictionary, key: String, lane: int, event: Di
 				if not side.deck.is_empty(): side.hand.append(side.deck.pop_front())
 			Grave.HANDS: _heal_player(side, 2)
 
-static func _reclaim_index(side: Dictionary) -> int:
+static func _reclaim_index(side: Dictionary, equipment_only := false) -> int:
 	var fallen := _burials(side)
 	for index in range(fallen.size() - 1, -1, -1):
 		var key: String = fallen[index]
+		if equipment_only:
+			if Catalog.is_equipment(key): return index
+			continue
 		var card: Array = Catalog.CARDS[key]
 		if Catalog.is_artifact(key) and (card[2] == "town" or int(card[3]) <= 2) and key != "forge_imprinting_mote":
 			return index
 	return -1
 
-func _reclaim_artifact(side: Dictionary, event: Dictionary) -> void:
-	var index := _reclaim_index(side)
-	if index < 0: return
+func _reclaim_artifact(side: Dictionary, event: Dictionary, equipment_only := false) -> bool:
+	var index := _reclaim_index(side, equipment_only)
+	if index < 0: return false
 	var key: String = side.fallen.pop_at(index)
 	side.hand.append(key)
 	var reclaimed: Array = event.get("reclaimed", [])
 	reclaimed.append(key)
 	event.reclaimed = reclaimed
 	_note("%s reclaimed %s." % [side.name, Catalog.card_name(key)])
+	return true
 
 func _recover_fallen(side: Dictionary) -> bool:
 	for index in range(side.fallen.size() - 1, -1, -1):
@@ -1768,18 +2125,19 @@ static func _deal_unit_damage(unit: Dictionary, amount: int) -> int:
 	unit.health -= received
 	return received
 
-func _attack(side: Dictionary, foe: Dictionary, lane: int, event: Dictionary) -> void:
+func _attack(side: Dictionary, foe: Dictionary, lane: int, event: Dictionary, guards := [], was_blocked := false) -> void:
 	var attacker: Dictionary = side.field[lane]
-	var blocker: Variant = lane_blocker(attacker, foe.field[lane])
+	var blocker: Variant = (guards[0].unit if not guards.is_empty() else null) if tactics_enabled \
+		else lane_blocker(attacker, foe.field[lane])
+	var blocked := blocker != null or was_blocked
+	var block_lane: int = guards[0].lane if not guards.is_empty() else lane
 	var attacker_feats := unit_feats(attacker)
-	event.zone = "face" if blocker == null else "foe"
+	event.zone = "foe" if blocker != null else "face"
+	event.block_lane = block_lane
+	if not guards.is_empty(): event.block_lanes = guards.map(func(guard: Dictionary) -> int: return guard.lane)
 	event.flying = "Flying" in attacker_feats
 	event.watchful = "Watchful" in attacker_feats
-	if event.watchful:
-		attacker.attacked = true
-		attacker.watchful_spent = true
-	else:
-		_spend_unit(attacker)
+	if not tactics_enabled: _mark_attacking(attacker, event.watchful)
 	var crests := _equipment_count(attacker, "falatacot_crest")
 	if crests > 0:
 		_heal_player(side, crests)
@@ -1808,39 +2166,81 @@ func _attack(side: Dictionary, foe: Dictionary, lane: int, event: Dictionary) ->
 	event.trample = 0
 	event.strikes = []
 	for early: bool in [true, false]:
-		var hit := _combat_step(attacker, blocker, early)
+		var hit := _formation_step(attacker, guards, early) if guards.size() > 1 else _combat_step(attacker, blocker, early)
+		if blocker == null and blocked and not hit.is_empty():
+			hit.trample = hit.amount if "Trample" in attacker_feats else 0
+			hit.amount = 0
 		if hit.is_empty(): continue
 		event.amount += hit.amount
 		event.counter += hit.counter
 		event.trample += hit.trample
 		_combat_heal(side, attacker, hit.amount + hit.trample, event, "lifelink")
-		if blocker != null: _combat_heal(foe, blocker, hit.counter, event, "blocker_lifelink")
-		var damage: int = hit.amount if blocker == null else hit.trample
+		if guards.size() > 1:
+			for counter: Dictionary in hit.get("returns", []):
+				_combat_heal(foe, counter.unit, counter.damage, event, "blocker_lifelink")
+			hit.erase("returns")
+		elif blocker != null: _combat_heal(foe, blocker, hit.counter, event, "blocker_lifelink")
+		var damage: int = hit.trample if blocked else hit.amount
 		var strike_bonus := bonus if event.strikes.is_empty() else 0
 		_combat_face(foe, attacker, damage, strike_bonus, event)
-		if blocker == null:
+		if not blocked:
 			event.amount += strike_bonus
 			hit.amount += strike_bonus
 		event.strikes.append(hit)
 		if winner != -1: break
-	if blocker == null:
+	if not blocked:
 		if attacker.key == "rooster" and event.amount > bonus and winner < 0: _hatch_chickens(side, 1, event)
 		_note("%s hit %s for %d." % [Catalog.card_name(attacker.key), foe.name, event.amount])
 		return
 	if event.strikes.is_empty(): _combat_face(foe, attacker, 0, bonus, event)
-	_note("%s attacked %s. %d dealt, %d taken." % [Catalog.card_name(attacker.key), Catalog.card_name(blocker.key), event.amount, event.counter])
+	var defender := Catalog.card_name(blocker.key) if blocker != null else "an empty guard line"
+	_note("%s attacked %s. %d dealt, %d taken." % [Catalog.card_name(attacker.key), defender, event.amount, event.counter])
 	_remove_fallen(side, lane, event)
-	_remove_fallen(foe, lane, event)
+	var blockers: Array = guards if not guards.is_empty() or blocker == null else [{"lane": block_lane, "unit": blocker}]
+	for guard: Dictionary in blockers: _remove_fallen(foe, guard.lane, event)
 	if attacker.key == "rooster" and event.trample > 0 and winner < 0: _hatch_chickens(side, 1, event)
-	_after_equipped_attack(attacker, blocker, event)
+	for guard: Dictionary in blockers: _after_equipped_attack(attacker, guard.unit, event)
 	var staffs := _equipment_count(attacker, "staff_of_aerfalle")
-	if staffs > 0 and blocker.health <= 0 and attacker.health > 0:
+	if staffs > 0 and attacker.health > 0 and blockers.any(func(guard: Dictionary) -> bool: return guard.unit.health <= 0):
 		var restored := 2 * staffs
 		_heal_player(side, restored)
 		event.staff_healed = restored
 		_note("Staff of Aerfalle restored %d health to %s." % [restored, side.name])
 	if event.trample > 0:
 		_note("Trample dealt %d damage to %s." % [event.trample, foe.name])
+
+static func _formation_step(attacker: Dictionary, guards: Array, early: bool) -> Dictionary:
+	if attacker.health <= 0: return {}
+	var feats := unit_feats(attacker)
+	var strikes := _strikes_in_step(feats, early)
+	var tramples := "Trample" in feats
+	var living := guards.filter(func(guard: Dictionary) -> bool: return guard.unit.health > 0)
+	var returns: Array[Dictionary] = []
+	for guard: Dictionary in living:
+		if _strikes_in_step(unit_feats(guard.unit), early):
+			returns.append({"unit": guard.unit, "damage": unit_attack(guard.unit)})
+	if not strikes and returns.is_empty(): return {}
+	var dealt := 0
+	var remaining := unit_attack(attacker) if strikes else 0
+	for index in living.size():
+		if not strikes: break
+		var defender: Dictionary = living[index].unit
+		var extra := int(defender.get("imperil", 0))
+		if Catalog.creature_type(defender.key) == "Shadow":
+			extra += 2 * _equipment_count(attacker, "star_of_tukal")
+		var lethal := 1 if "Deathtouch" in feats else int(defender.health)
+		var assigned := remaining if index == living.size() - 1 and not tramples else mini(remaining,
+			maxi(0, lethal + int(defender.get("ward", 0)) - extra))
+		var damage := _deal_unit_damage(defender, assigned + extra)
+		dealt += damage
+		remaining -= assigned
+		if _deathtouch(attacker, damage): defender.health = mini(0, defender.health)
+	var total_return := 0
+	for reply: Dictionary in returns:
+		reply.damage = _deal_unit_damage(attacker, reply.damage)
+		total_return += reply.damage
+		if _deathtouch(reply.unit, reply.damage): attacker.health = mini(0, attacker.health)
+	return {"amount": dealt, "counter": total_return, "trample": remaining if tramples else 0, "returns": returns}
 
 func _combat_face(foe: Dictionary, attacker: Dictionary, damage: int, bonus: int, event: Dictionary) -> void:
 	var venom := _venom(attacker) if damage > 0 else 0
@@ -1929,13 +2329,20 @@ static func _spend_unit(unit: Dictionary) -> void:
 	unit.attacked = true
 	unit.tapped = true
 
+static func _mark_attacking(unit: Dictionary, watchful: bool) -> void:
+	if watchful:
+		unit.attacked = true
+		unit.watchful_spent = true
+	else:
+		_spend_unit(unit)
+
 static func _ready_unit(unit: Dictionary) -> void:
 	unit.ready = true
 	unit.erase("tapped")
 	unit.erase("watchful_spent")
 
 static func can_attack(unit: Variant) -> bool:
-	return unit != null and unit.ready and not unit.get("watchful_spent", false)
+	return unit != null and unit.ready and not unit.get("watchful_spent", false) and "Bulwark" not in unit_feats(unit)
 
 static func _extra_attack_damage(unit: Dictionary) -> int:
 	return int(unit.key == "baelzharon_legend") + _equipment_count(unit, "atlan_sword")
@@ -1945,6 +2352,12 @@ static func _equipment_count(unit: Dictionary, key: String) -> int:
 	for item: Dictionary in unit.get("equipment", []):
 		if item.key == key: total += 1
 	return total
+
+static func _equipment_types(unit: Dictionary) -> Dictionary:
+	var names := {}
+	for item: Dictionary in unit.get("equipment", []):
+		names[Catalog.card_name(item.key)] = true
+	return names
 
 static func unit_attack(unit: Dictionary) -> int:
 	var fire_attack := 0
@@ -2026,6 +2439,9 @@ static func unit_feats(unit: Dictionary, include_hive := true) -> Array[String]:
 		var infusions: Array = item.get("fire_infusions", [])
 		if "blue_fire_infusion" in infusions and "Watchful" not in feats: feats.append("Watchful")
 		if infusions.size() == Catalog.FIRE_INFUSIONS.size() and "Twin Blow" not in feats: feats.append("Twin Blow")
+		if item.key == Forge.LARGE_CORE and "Twin Blow" not in feats and _is_construct_summon(unit) \
+			and _equipment_types(unit).size() >= Forge.CORE_EQUIPMENT_TYPES:
+			feats.append("Twin Blow")
 	var enchantment_feat: String = unit.get("enchantment_feat", "")
 	if not enchantment_feat.is_empty() and enchantment_feat not in feats: feats.append(enchantment_feat)
 	for feat: String in unit.get("enchantment_feats", []):
@@ -2090,7 +2506,7 @@ func _refresh_olthoi_hive(side: Dictionary, event: Dictionary) -> void:
 func _hurt(target: Dictionary, amount: int) -> void:
 	target.health = maxi(0, target.health - amount)
 	if target.health == 0:
-		_finish(turn, "%s fell to 0 health." % target.name)
+		_finish(1 - sides.find(target), "%s fell to 0 health." % target.name)
 
 func _remove_fallen(side: Dictionary, lane: int, event: Dictionary) -> void:
 	var unit: Dictionary = side.field[lane]
@@ -2138,6 +2554,10 @@ func _rally(side: Dictionary) -> void:
 func _finish(seat: int, text: String) -> void:
 	winner = seat
 	reason = text
+	spell_chain.clear()
+	priority = -1
+	intercept.clear()
+	omen.clear()
 	_note(text)
 
 func _note(text: String) -> void:

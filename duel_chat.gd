@@ -6,7 +6,9 @@ const HISTORY_LIMIT := 50
 
 signal indicator_changed
 
-var relay: RelayClient
+var relay: Node
+var heading_text := "Duel chat"
+var input_hint := "Message your opponent"
 var unread := 0
 var muted := false
 var history: Array[String] = []
@@ -27,7 +29,7 @@ func _ready() -> void:
 	body.add_theme_constant_override("separation", 7)
 	add_child(body)
 	var heading := UI.row(body, 7)
-	var title := UI.label("Duel chat", 18, UI.GOLD, true)
+	var title := UI.label(heading_text, 18, UI.GOLD, true)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	heading.add_child(title)
 	mute_button = UI.button("Mute", _toggle_mute)
@@ -45,7 +47,7 @@ func _ready() -> void:
 	var compose := UI.row(body, 6)
 	input = LineEdit.new()
 	input.name = "ChatInput"
-	input.placeholder_text = "Message your opponent"
+	input.placeholder_text = input_hint
 	input.max_length = RelayClient.MAX_CHAT_CHARACTERS
 	input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	input.text_submitted.connect(func(_text: String) -> void: _send())
@@ -77,13 +79,14 @@ func _send() -> void:
 	else:
 		_notice("Couldn't send the message.")
 
-func _receive(text: String, own: bool) -> void:
+func _receive(text: String, own: bool, username: String) -> void:
 	if own:
 		input.clear()
 		_notice("")
 	elif muted:
 		return
-	history.append(("You  " if own else "Opponent  ") + text)
+	var speaker := ("You" if own else "Opponent") if username.is_empty() else username
+	history.append(speaker + "  " + text)
 	if history.size() > HISTORY_LIMIT: history.pop_front()
 	transcript.text = "\n".join(history)
 	if not own and not visible:

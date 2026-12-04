@@ -49,7 +49,7 @@ const BRIEFINGS := [
 	"Lord Brem commands a Virindi formation. Break its enchantments before the lanes close.",
 	"Martine turns the Singularity's resonance into stronger War Magic. Make every cast count.",
 	"Aerbax marches his Hollow Minions to the ring. Break their formation before he can strengthen it.",
-	"Hoshino Kei meets you with spectral warriors warded by Mnemosynes. Wear down the wards.",
+	"Hoshino Kei meets you with spectral warriors shielded by Mnemosynes. Break through their Barriers.",
 	"House Mhoire rallies around its old relics. Stop the fallen line from rebuilding.",
 	"Lord Rytheran carries the Book of Eibhil. Keep its curses from deciding the duel.",
 	"Lady Aerfalle and her Dericost guards turn damage into recovery. Press the attack before they can heal.",
@@ -108,20 +108,28 @@ func restore(existing_decks: Array) -> void:
 	var stored: Variant = JSON.parse_string(FileAccess.get_file_as_string(save_path)) if FileAccess.file_exists(save_path) else null
 	if stored is Dictionary:
 		_load(stored)
+		if _grant_deck_cards(Catalog.starter("Elysa")): _save()
 		return
 	for deck: Dictionary in [Catalog.starter("Elysa")] + existing_decks:
 		if deck.get("from_account") == true: continue
-		var counts := counts_for(deck)
-		for key: String in counts:
-			owned[key] = maxi(count(key), counts[key])
+		_grant_deck_cards(deck)
 	_save()
+
+func _grant_deck_cards(deck: Dictionary) -> bool:
+	var changed := false
+	var counts := counts_for(deck)
+	for key: String in counts:
+		if counts[key] <= count(key): continue
+		owned[key] = counts[key]
+		changed = true
+	return changed
 
 func count(key: String) -> int:
 	return int(owned.get(key, 0))
 
 func copies_available(key: String) -> int:
 	var collected := count(key)
-	return Catalog.DECK_SIZE if key == "grave_rat" and collected > 0 else collected
+	return Catalog.DECK_SIZE if collected > 0 and Catalog.unlimited_deck_copies(key) else collected
 
 func supports(deck: Dictionary) -> bool:
 	var counts := counts_for(deck)

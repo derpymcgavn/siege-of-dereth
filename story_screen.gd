@@ -84,7 +84,7 @@ func _show_chapter(index: int) -> void:
 	var deck := Progression.opponent(key)
 	detail.add_child(UI.label(Progression.chapter_title(key), 28, UI.PAPER, true))
 	detail.add_child(UI.label("%s · %s" % [Battlefields.title(entry[2]), deck.name], 16, UI.GOLD))
-	var briefing := UI.label(Progression.BRIEFINGS[index], 15, UI.MUTED)
+	var briefing := UI.label(Catalog.display_mechanics(Progression.BRIEFINGS[index]), 15, UI.MUTED)
 	briefing.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	detail.add_child(briefing)
 	var matchup := UI.row(detail, 16)

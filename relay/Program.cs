@@ -1,6 +1,5 @@
 using System.Net.WebSockets;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Channels;
@@ -23,7 +22,7 @@ if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]) &&
 builder.WebHost.ConfigureKestrel(options =>
 {
     options.AddServerHeader = false;
-    options.Limits.MaxConcurrentUpgradedConnections = 128;
+    options.Limits.MaxConcurrentUpgradedConnections = 128 + PublicLobby.MaxConnections;
     options.Limits.MaxRequestBodySize = 4096;
 });
 Portal.Configure(builder);
@@ -32,6 +31,7 @@ var app = builder.Build();
 var accounts = new Accounts(dataDirectory);
 var saves = new PlayerSaves(dataDirectory);
 var rooms = new DuelRooms(accounts, saves, app.Logger);
+var lobby = new PublicLobby(accounts);
 Portal.Map(app, accounts, rooms, saves);
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
 app.MapGet("/health", () => Results.Ok(new { ready = true, relay = "siege-of-dereth", protocol = DuelRooms.Protocol }));
@@ -45,6 +45,21 @@ app.MapGet("/duel", async context =>
     using var socket = await context.WebSockets.AcceptWebSocketAsync();
     await rooms.Serve(socket, Portal.DuelCookie(context, app.Environment), context.RequestAborted);
 });
+app.MapGet("/api/lobby", async context =>
+{
+    if (!Portal.AccountRequest(context, app.Environment))
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return;
+    }
+    if (!context.WebSockets.IsWebSocketRequest)
+    {
+        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        return;
+    }
+    using var socket = await context.WebSockets.AcceptWebSocketAsync();
+    await lobby.Serve(socket, Portal.DuelCookie(context, app.Environment), context.RequestAborted);
+});
 app.Run();
 
 internal sealed class DuelRooms(Accounts accounts, PlayerSaves saves, ILogger logger)
@@ -52,7 +67,6 @@ internal sealed class DuelRooms(Accounts accounts, PlayerSaves saves, ILogger lo
     internal const int Protocol = 1;
     private const int MaxBytes = 65_536;
     private const int MaxRooms = 48;
-    private const int MaxChatCharacters = 160;
     private const string Alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private readonly object gate = new();
     private readonly Dictionary<string, Room> rooms = new(StringComparer.Ordinal);
@@ -265,11 +279,9 @@ internal sealed class DuelRooms(Accounts accounts, PlayerSaves saves, ILogger lo
 
     private static void ForwardChat(Player sender, Player opponent, string? input)
     {
-        var text = input?.Trim() ?? "";
-        if (text.Length == 0 || text.EnumerateRunes().Count() > MaxChatCharacters ||
-            text.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029' or (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069')))
+        if (ChatText.Normalize(input) is not { } text)
         {
-            Send(sender, new { type = "chat_notice", message = "Use one line of up to 160 characters." });
+            Send(sender, new { type = "chat_notice", message = ChatText.Invalid });
             return;
         }
         var now = Environment.TickCount64;

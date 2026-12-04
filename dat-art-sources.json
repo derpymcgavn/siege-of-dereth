@@ -4191,6 +4191,21 @@
       "setup": "02001920",
       "icon": 100690567
     },
+    "aetherium_infused_gear": {
+      "world_record": 42114,
+      "setup": "02000CB1",
+      "icon": 100672956
+    },
+    "atamarrs_aetherium_aegis": {
+      "world_record": 43135,
+      "setup": "02001A0A",
+      "icon": 100691463
+    },
+    "large_aetherium_power_core": {
+      "world_record": 72999,
+      "setup": "02001920",
+      "icon": 100690567
+    },
     "knath_ynda": {
       "world_record": 38011,
       "setup": "02001833",

@@ -92,7 +92,11 @@ func _load(payload: Dictionary) -> void:
 		if not deck is Dictionary or not deck.get("id") is String or not deck.get("name") is String or not deck.get("cards") is Array: continue
 		var index := entries.add_item("%s  ·  %d / %d cards" % [deck.name, deck.cards.size(), Catalog.DECK_SIZE])
 		entries.set_item_metadata(index, deck)
-		if not Catalog.valid_deck(deck, true): entries.set_item_tooltip(index, "Update the game to open this deck.")
+		if not Catalog.is_deck_list(deck):
+			entries.set_item_tooltip(index, "Update the game to open this deck.")
+		else:
+			var problem := Catalog.deck_problem(deck, true)
+			if not problem.is_empty(): entries.set_item_tooltip(index, problem)
 	if payload.is_empty(): status.text = "No account decks yet." if entries.item_count == 0 else ""
 	else: status.text = "Account deck deleted." if payload.action == "remove" else "Deck saved to your account."
 	_update_actions()
@@ -101,6 +105,6 @@ func _update_actions() -> void:
 	var picked := _selected()
 	save_new.disabled = busy or not loaded
 	refresh.disabled = busy
-	load_copy.disabled = busy or not Catalog.valid_deck(picked, true)
+	load_copy.disabled = busy or not Catalog.is_deck_list(picked)
 	replace.disabled = busy or picked.is_empty()
 	remove.disabled = busy or picked.is_empty()

@@ -4,17 +4,24 @@ const Chronicle := preload("res://chronicle_cards.gd")
 const Forge := preload("res://forge_cards.gd")
 const Drudge := preload("res://drudge_cards.gd")
 const Grave := preload("res://graveyard_cards.gd")
+const Tactics := preload("res://duel_tactics.gd")
 const DECK_SIZE := 60
+const STANDARD_COPY_LIMIT := 4
 const HAND_SIZE := 5
 const COLORS := ["green", "blue", "red", "violet"]
 const DUAL_LANDS := {"tou_tou": ["violet", "blue"], "dark_isle": ["violet", "blue"]}
 const CARD_COLORS := COLORS + ["colorless"]
 const COLOR_INK := {"green": "#accb8e", "blue": "#a3cde9", "red": "#efa08a", "violet": "#d4b7fa", "colorless": "#e3d7b5"}
 const MECHANIC_NAMES := {
-	"Haste": "Rush", "First Strike": "Opening Blow", "Trample": "Breakthrough",
-	"Flying": "Airborne", "Reach": "Skyguard", "Deathtouch": "Fatal Touch", "Lifelink": "Life Siphon",
-	"Milled": "Buried", "milled": "buried", "Mills": "Buries", "mills": "buries", "Mill ": "Bury ", "mill ": "bury ",
+	"haste": "Rush", "first strike": "Opening Blow", "trample": "Breakthrough",
+	"flying": "Airborne", "reach": "Skyguard", "deathtouch": "Fatal Touch", "lifelink": "Life Siphon",
+	"double strike": "Twin Blow", "vigilance": "Watchful", "affinity": "Assembly",
+	"milled": "Buried", "mills": "Buries", "mill": "Bury",
+	"equip": "Fit", "equips": "Fits", "equipped": "Fitted", "ward": "Barrier",
 }
+# Match the real card and place names before looking for keywords within rules prose.
+static var _mechanic_pattern := RegEx.create_from_string(
+	"(?i)\\b(flying machine plans|crystal ward|" + "|".join(MECHANIC_NAMES.keys()) + ")\\b")
 const LANES := ["West", "Center", "East"]
 const OLTHOI_DECK := "The Olthoi Brood"
 const OLTHOI_QUEEN_DECK := "The Queen’s Royal Brood"
@@ -109,7 +116,9 @@ const KEYWORD_HINTS := {
 	"Seal": "Remove the specified cards from the graveyard for the rest of the duel.",
 	"Wager": "Reveal the top card of your deck. The wager’s card text determines what happens to it.",
 	"Twin Blow": "Deals combat damage in both the early and regular combat steps if it survives to the second step.",
-	"Watchful": "Attacks without tapping. It can still channel mana or use another tap ability and can attack once per turn.",
+	"Watchful": "Attacks without tapping, leaving its tap abilities available. Ready it with another effect to attack again.",
+	"Bulwark": "Can block normally and cannot attack.",
+	"Spellfury": "When you play a spell, enchantment, or artifact, this summon gains +1 attack until the turn ends. The bonus applies even if a prepared counter dispels the spell.",
 	"Confluence": "If the bonus color is in your mana pool, one mana of that color automatically pays part of this card's cost and activates its bonus.",
 	"Hatch": "Add a 1/1 Chicken to a friendly flock or start one in an empty lane. A flock holds up to six Chickens and fights as one summon.",
 	"Rush": "Can attack or use a tap ability on the turn it enters play.",
@@ -117,15 +126,24 @@ const KEYWORD_HINTS := {
 	"Breakthrough": "Combat damage beyond what is needed to defeat a blocker hits the opposing player.",
 	"Airborne": "Can block ground attackers. When attacking, can only be blocked by a summon with Airborne or Skyguard.",
 	"Skyguard": "Can block Airborne attackers.",
-	"Fatal Touch": "Any damage this deals to a summon defeats it.",
+	"Fatal Touch": "Any combat damage this deals to a summon defeats it.",
 	"Life Siphon": "Recover player health equal to the combat damage this deals.",
 	"Venom": "Combat damage to the opposing player gives them the listed number of poison counters. Ten poison counters cause defeat.",
 	"Hive": "Each distinct Olthoi you control shares one bonus with all of your Olthoi, including itself.",
+	"Pack": "Up to four Grave Rats can share a position. Each additional Rat gives the pack +1 health. Each pack’s base attack equals the number of friendly Grave Rats across all positions.",
 	"Fit": "Pay the listed amount of mana to attach or move this artifact to a friendly summon.",
 	"Bury": "Move cards from the top of that player's deck to their graveyard.",
 	"Channel": "Tap this source to add the listed mana to your pool.",
-	"Ward": "Absorbs up to the listed amount of damage from the next hit.",
+	"Barrier": "Absorbs up to the listed amount of damage from the next hit.",
 	"Bind": "A bound summon skips the next time it would ready at the start of its owner's turn.",
+	"Temper": "While fitted with Equipment, a Sandstone or Obsidian Golem gains +1 attack and Breakthrough.",
+	"Reaction": "Play this on your turn or when offered a response before a spell or combat damage resolves.",
+	"Spell Chain": "Spells resolve from newest to oldest. Pass to let the other player react. Two passes resolve the newest spell.",
+	"Redraw": "Once before your first action, shuffle your hand back and draw one fewer card.",
+	"Intercept": "Choose up to two eligible summons to block an attack. Each blocker can intercept once per opposing turn.",
+	"Foresee": "Inspect cards from the top of your deck. Keep each on top in its original relative order or send it to the bottom.",
+	"Sift": "Inspect cards from the top of your deck. Keep each on top in its original relative order or bury it.",
+	"Recast": "Pay the listed cost to play this spell from your graveyard. Seal it as soon as you pay.",
 	"Infuse": "Apply a Fire Infusion to a Sword of Lost Light fitted to an ally. Each color can be applied once per Sword and stays on the blade when you move it.",
 	"Reed Crew": "This summon gains +1 attack for each other Reed Mask role you control. Count each role once.",
 }
@@ -134,6 +152,7 @@ const PRACTICE_PRESETS := {
 	Grave.JESTER_DECK: "Try Jester’s Madness",
 	Drudge.DECK: "Try Drudge Horde",
 	Forge.SANCTUM_DECK: "Try Sanctum deck",
+	Forge.WORKSHOP_DECK: "Try Atamarr’s Workshop",
 	Forge.PRISM_DECK: "Try Prismwork deck",
 	OLTHOI_DECK: "Try brood deck", GRAVE_RAT_DECK: "Try graveyard deck",
 	FOUNDRY_DECK: "Try foundry deck", ARSENAL_DECK: "Try arsenal deck",
@@ -158,6 +177,8 @@ const OLTHOI_HIVE := {
 	"young_olthoi_queen": [2, 2, "Trample"],
 }
 const EXTRA_FEATS := {
+	"bronze_gauntlet_guardian": ["Bulwark"],
+	"virindi_adjudicator": ["Spellfury"],
 	"blue_wasp": ["Flying"],
 	"green_wasp": ["Flying"],
 	"red_phyntos_wasp": ["Flying", "Venom 1"],
@@ -187,9 +208,9 @@ const MECHANIC_CARDS := {
 	COLONEL: ["the colonel", "green", "unit", 4, 3, 4, "Watchful"],
 	FEED_SACK: ["Pogget’s Feed Sack", "green", "artifact", 2, 0, 0, ""],
 	"scatter_feed": ["Scatter Feed", "green", "sorcery", 2, 2],
-	"knath_shard": ["K’nath Shard", "blue", "unit", 2, 1, 3, "Flying"],
-	"knath_resonator": ["K’nath Resonator", "blue", "unit", 3, 2, 4, "Reach"],
-	"knath_ynda": ["K’nath Y’nda", "violet", "unit", 2, 2, 2, ""],
+	"knath_shard": ["K’nath Shard", "blue", "unit", 2, 2, 3, "Flying"],
+	"knath_resonator": ["K’nath Resonator", "blue", "unit", 2, 2, 4, "Reach"],
+	"knath_ynda": ["K’nath Y’nda", "violet", "unit", 2, 2, 3, ""],
 	"knath_borret": ["K’nath B’orret", "violet", "unit", 4, 3, 4, "Lifelink"],
 	"knath_mother": ["K’nath Mother", "violet", "unit", 6, 5, 6, "Trample"],
 	CONDUIT: ["Leyline Conduit", "colorless", "artifact", 3, 0, 0, ""],
@@ -197,7 +218,7 @@ const MECHANIC_CARDS := {
 	"copper_cog_guardian": ["Copper Cog Guardian", "blue", "unit", 3, 2, 4, ""],
 	"kierien_watcher": ["Kierien the Watcher", "blue", "unit", 5, 4, 5, "Reach"],
 	"aetherium_power_core": ["Aetherium Power Core", "blue", "artifact", 2, 1, 1, ""],
-	"grave_rat": ["Grave Rat", "violet", "unit", 2, 1, 2, ""],
+	"grave_rat": ["Grave Rat", "violet", "unit", 2, 1, 4, ""],
 	"might_of_the_lugians": ["Might of the Lugians", "green", "sorcery", 4, 2],
 	"devour_all_magic_other": ["Devour All Magic Other", "blue", "sorcery", 2],
 }
@@ -333,9 +354,9 @@ const STARTERS := {
 		"rest": {
 			"lin": 4, "glenden": 3, "dryreach": 2, "thistledown": 2, "holtburg_menhir": 2,
 			"cragstone": 3, "mayoi": 2, "eastham": 2, "linvak_menhir": 2,
-			"rebel": 3, "guard": 3, "archer": 3, "scout": 3, "vanguard": 2,
-			"olthoi_worker": 2, "reedshark_elder": 2, "water_golem": 2,
-			"force": 3, "heal": 2, "drink": 2, "rally": 2, "cragstone_axe": 1, "black_cloud_bow": 1,
+			"rebel": 3, "guard": 3, "archer": 3, "scout": 3, "vanguard": 3,
+			"olthoi_worker": 2, "reedshark_elder": 1, "water_golem": 2, "royal_guardian": 2,
+			"force": 3, "drink": 1, "rally": 2, "cragstone_axe": 2, "black_cloud_bow": 1,
 		},
 	},
 	"Gaerlan": {
@@ -508,7 +529,7 @@ const BASE_CARDS := {
 	# Frontier cards
 	"timaru": ["Timaru", "green", "town"],
 	"blackmire_swamp": ["Blackmire Swamp", "violet", "town", "Landmark"],
-	"oolutanga_refuge": ["Oolutanga’s Refuge", "red", "town"],
+	"oolutanga_refuge": ["Oolutanga’s Refuge", "red", "town", "Landmark"],
 	"aun_drumspeaker": ["Aun Drumspeaker", "green", "unit", 3, 2, 3, ""],
 	"aun_warrior": ["Aun Warrior", "green", "unit", 2, 2, 3, "First Strike"],
 	"aun_shaman": ["Aun Shaman", "green", "unit", 2, 1, 3, ""],
@@ -538,12 +559,15 @@ const BASE_CARDS := {
 }
 
 static var CARDS: Dictionary = BASE_CARDS.merged(Chronicle.CARDS).merged(MECHANIC_CARDS).merged(WINTER_CARDS) \
-	.merged(LOST_LIGHT_CARDS).merged(MOSSWART_CARDS).merged(Forge.CARDS).merged(Drudge.CARDS).merged(Grave.CARDS)
+	.merged(LOST_LIGHT_CARDS).merged(MOSSWART_CARDS).merged(Forge.CARDS).merged(Drudge.CARDS).merged(Grave.CARDS).merged(Tactics.CARDS)
 static var LEGENDS: Dictionary = BASE_LEGENDS.merged(Chronicle.LEGENDS).merged(Drudge.LEGENDS).merged(Grave.LEGENDS)
-static var SPECIAL_TEXT: Dictionary = BASE_SPECIAL_TEXT.merged(Chronicle.SPECIAL_TEXT).merged(Forge.SPECIAL_TEXT).merged(Drudge.SPECIAL_TEXT).merged(Grave.SPECIAL_TEXT)
+static var SPECIAL_TEXT: Dictionary = BASE_SPECIAL_TEXT.merged(Chronicle.SPECIAL_TEXT).merged(Forge.SPECIAL_TEXT).merged(Drudge.SPECIAL_TEXT).merged(Grave.SPECIAL_TEXT).merged(Tactics.TEXT)
 static var ENCHANTMENTS: Dictionary = BASE_ENCHANTMENTS.merged(Forge.ENCHANTMENTS).merged(Drudge.ENCHANTMENTS)
 
 static func story_for(key: String) -> String:
+	if key in Tactics.CARDS:
+		return {Tactics.DISPEL: "The Virindi Quiddity", Tactics.SHIELD: "Holtburg Wilds", Tactics.FLAME: "Gaerlan’s Citadel",
+			Tactics.OMENS: "Linvak Waters", Tactics.WHISPERS: "Dericost and the Book of Eibhil"}[key]
 	if key in Grave.CARDS: return Grave.story_for(key)
 	if key in Drudge.CARDS: return Drudge.STORY
 	if key in Forge.CARDS: return Forge.SET_NAME
@@ -596,20 +620,25 @@ static func is_artifact(key: String) -> bool:
 static func land_colors(key: String) -> Array:
 	return DUAL_LANDS.get(key, [CARDS[key][1]])
 
+static func is_basic_town(key: String) -> bool:
+	return is_home(key) and CARDS[key].size() == 3 and key not in DUAL_LANDS \
+		and key not in ["thistledown", "cistern", "frostCistern"]
+
 static func is_equipment(key: String) -> bool:
 	return CARDS[key][2] == "artifact" and key not in [CONDUIT, FEED_SACK, "ice_box", "snowflake"] \
 		and key != Chronicle.CHORIZITE and key not in Forge.RELICS and key not in Grave.RELICS
 
 static func visual_key(key: String) -> String:
-	return Grave.VISUALS.get(key, Forge.VISUALS.get(key, Drudge.VISUALS.get(key, key)))
+	return Tactics.VISUALS.get(key, Grave.VISUALS.get(key, Forge.VISUALS.get(key, Drudge.VISUALS.get(key, key))))
 
 static func kind_name(key: String) -> String:
 	if key == CHICKEN: return "Token Summon"
+	if key in Tactics.REACTIONS: return "Reaction"
 	match CARDS[key][2]:
 		"town":
 			if key == Forge.RELAY: return "Artifact Location"
 			if key in DUAL_LANDS: return "Dual Land"
-			return "Landmark" if CARDS[key].size() > 3 or key in ["thistledown", "cistern", "frostCistern"] else "Town"
+			return "Basic Town" if is_basic_town(key) else "Landmark"
 		"unit":
 			if is_artifact(key): return "Artifact Summon"
 			return "Legendary" if LEGENDS.has(key) else "Summon"
@@ -640,9 +669,15 @@ static func hive_text(key: String, short := false) -> String:
 	return "Hive · " + joined if short else "Hive — Your Olthoi gain %s while you control at least one %s." % [joined, card_name(key)]
 
 static func display_mechanics(text: String) -> String:
-	for term: String in MECHANIC_NAMES:
-		text = text.replace(term, MECHANIC_NAMES[term])
-	return text
+	var result := text
+	for found: RegExMatch in reverse_matches(_mechanic_pattern.search_all(text)):
+		var word := found.get_string()
+		var name: String = MECHANIC_NAMES.get(word.to_lower(), "")
+		if name.is_empty(): continue
+		if word == word.to_lower():
+			name = name.to_lower()
+		result = result.left(found.get_start()) + name + result.substr(found.get_end())
+	return result
 
 static func rules_text(key: String) -> String:
 	var detail := _rules_text(key)
@@ -706,16 +741,39 @@ static func _rules_text(key: String) -> String:
 static func is_home(key: Variant) -> bool:
 	return key is String and CARDS.has(key) and CARDS[key][2] == "town"
 
-static func valid_deck(value: Variant, allow_draft := false) -> bool:
+static func is_deck_list(value: Variant) -> bool:
 	if not value is Dictionary or not is_home(value.get("home")) or not value.get("cards") is Array:
 		return false
 	var cards: Array = value.cards
-	if cards.size() > DECK_SIZE or (not allow_draft and cards.size() != DECK_SIZE):
-		return false
+	if cards.size() > DECK_SIZE: return false
 	for key: Variant in cards:
 		if not key is String or not CARDS.has(key) or key == CHICKEN:
 			return false
 	return true
+
+static func unlimited_deck_copies(key: String) -> bool:
+	return key == "grave_rat" or is_basic_town(key)
+
+static func deck_copy_count(cards: Array, key: String) -> int:
+	var printed_name := card_name(key)
+	return cards.count(key) if unlimited_deck_copies(key) else cards.filter(
+		func(candidate: String) -> bool: return card_name(candidate) == printed_name).size()
+
+static func deck_problem(value: Variant, allow_draft := false) -> String:
+	if not is_deck_list(value): return "This deck contains an invalid card, home, or deck size."
+	var counts := {}
+	for key: String in value.cards:
+		if unlimited_deck_copies(key): continue
+		var printed_name := card_name(key)
+		counts[printed_name] = int(counts.get(printed_name, 0)) + 1
+		if counts[printed_name] > STANDARD_COPY_LIMIT:
+			return "Use at most %d copies of %s in your deck." % [STANDARD_COPY_LIMIT, printed_name]
+	if not allow_draft and value.cards.size() != DECK_SIZE:
+		return "Finish a %d-card deck to start a duel." % DECK_SIZE
+	return ""
+
+static func valid_deck(value: Variant, allow_draft := false) -> bool:
+	return deck_problem(value, allow_draft).is_empty()
 
 static func equip_cost(key: String) -> int:
 	return Forge.FIT_COSTS.get(key, 2 if CARDS[key][3] >= 4 else 1)
@@ -726,54 +784,65 @@ static func starter(seat: String) -> Dictionary:
 
 const RECIPES := {
 	Grave.GRAVE_DECK: ["dereth_graveyard", {
-		"dereth_graveyard": 8, "dark_isle": 4, "tou_tou": 4, "blackmire_swamp": 4, "cragstone": 4,
-		"pyre_skeleton": 4, "corrupted_dread": 4, "wight_captain": 4, "wight_blade_sorcerer": 4,
-		"corrupted_pyre_oak": 2, "deathtail": 2, "grave_rat": 4,
-		Grave.BONES: 4, Grave.SEAL: 2, Grave.EVENSONG: 3, Grave.KEY: 3,
+		"dereth_graveyard": 4, "singularity_caul": 4, "dark_isle": 4, "tou_tou": 4, "blackmire_swamp": 4, "cragstone": 4,
+		"pyre_skeleton": 4, "corrupted_dread": 2, "wight_captain": 4, "wight_blade_sorcerer": 4,
+		"spectral_archer": 2, "deathtail": 2, "grave_rat": 2, "skeleton_bone_knight": 3, "skeleton_lord": 2,
+		Grave.BONES: 4, Grave.EVENSONG: 1, Grave.KEY: 1, "nether_streak": 3, "eibhil_page": 2,
 	}],
 	Grave.JESTER_DECK: ["dereth_graveyard", {
-		"dereth_graveyard": 6, "dark_isle": 4, "tou_tou": 4, "mayoi": 4, "cragstone": 4, "eastham": 2,
-		Grave.JESTER: 3, "pyre_skeleton": 3, "wight_captain": 3, "deathtail": 2, "spectral_archer": 3, "rytherans_apprentice": 2,
-		Grave.EYES: 4, Grave.HANDS: 4, Grave.TOKEN: 3, Grave.BATON: 2, Grave.MARBLES: 4, Grave.WILD: 3,
+		"dereth_graveyard": 4, "singularity_caul": 2, "dark_isle": 4, "tou_tou": 4, "mayoi": 4, "cragstone": 4, "eastham": 2,
+		Grave.JESTER: 3, "pyre_skeleton": 3, "wight_captain": 3, "deathtail": 2, "spectral_archer": 4, "rytherans_apprentice": 2,
+		"spectral_minion": 4, "wight_blade_sorcerer": 1,
+		Grave.EYES: 3, Grave.HANDS: 2, Grave.BATON: 2, Grave.MARBLES: 2, Grave.WILD: 1, "nether_streak": 4,
 	}],
 	Drudge.DECK: [Drudge.FORT, {
 		Drudge.FORT: 4, "cragstone": 4, "holtburg": 4, "mayoi": 4, "glenden": 4, "linvak_menhir": 4,
 		"drudge_skulker": 4, "drudge_stalker": 4, "drudge_laborer": 4, Drudge.AVIATOR: 4, Drudge.BALLOON: 4,
 		Drudge.BONECRUNCH: 2, "drudge_woodland_wasp": 2, "drudge_white_wasp": 2,
-		Drudge.PLANS: 3, Drudge.RALLY: 3, "force": 2, "heal": 2,
+		"drudge_prowler": 2, "drudge_robber_baron": 2, Drudge.PLANS: 1, Drudge.RALLY: 3, "force": 2,
 	}],
 	Forge.SANCTUM_DECK: ["tufa", {
 		"tufa": 4, "obsidian_menhir": 4, "lin": 4, "holtburg": 4, "dryreach": 4, "ayan": 4,
 		"sparring_golem": 2, "invading_copper_cog_squire": 2, "invading_iron_blade_phalanx": 2,
 		"wood_golem": 2, "small_obsidian_golem": 2, "copper_cog_craftsmaster": 2,
 		"forge_sanctum_runner": 3, "forge_golem_frame": 4,
-		"forge_copper_observer": 2, "forge_aetherium_warden": 2,
-		"forge_iron_rivets": 3, "forge_menhir_calibrator": 1, "forge_kierien_spear": 1,
+		"forge_copper_observer": 2, "forge_aetherium_warden": 2, "forge_pyreal_guard": 2,
+		"forge_iron_rivets": 1, Forge.INFUSED_GEAR: 2, "forge_kierien_spear": 1,
 		Forge.MAUL: 3, "forge_pyreal_ram": 1, "forge_sentinel_lens": 1,
-		Forge.ARRAY: 1, Forge.REFIT: 2,
+		Forge.ARRAY: 1, Forge.REFIT: 1,
+	}],
+	Forge.WORKSHOP_DECK: [Forge.RELAY, {
+		Forge.RELAY: 4, "mayoi": 4, "cragstone": 4, "nanto": 4, "tufa": 4, "ayan": 4,
+		"wood_golem": 3, "small_obsidian_golem": 2, "invading_copper_cog_squire": 3, "invading_iron_blade_phalanx": 3,
+		"forge_sanctum_runner": 2, "forge_pyreal_guard": 2, "forge_golem_frame": 2,
+		Forge.INFUSED_GEAR: 3, Forge.ATAMARR_AEGIS: 2, Forge.LARGE_CORE: 2,
+		"forge_iron_rivets": 2, Forge.MAUL: 2, "aetherium_power_core": 2, "forge_pyreal_ram": 1, "forge_sentinel_lens": 1,
+		Forge.CONSTRUCTION: 2, "flame": 1, "forge_fracture": 1,
 	}],
 	Forge.PRISM_DECK: ["mayoi", {
-		"mayoi": 4, "cragstone": 1, Forge.RELAY: 3, "tufa": 4, "dryreach": 4, "tou_tou": 4, "dereth_graveyard": 4,
-		"invading_copper_cog_squire": 2, "invading_iron_blade_phalanx": 2,
-		"forge_knight_courier": 4, "forge_copper_observer": 2, "forge_aetherium_warden": 2,
-		"forge_burial_golem": 2, "forge_hollow_iron": 3, "water_golem": 1,
-		CONDUIT: 2, "forge_aetherium_reservoir": 2, "forge_menhir_calibrator": 1,
-		"forge_kierien_spear": 2, "forge_sentinel_lens": 2, "quiddity_orb": 1, Forge.ARRAY: 1,
-		"forge_gear_foundation": 1, "forge_stasis_lattice": 1, "forge_unravel": 1, "force": 1, Forge.SALVAGE: 2, Chronicle.CHORIZITE: 1,
+		"mayoi": 4, Forge.RELAY: 3, "tufa": 4, "dryreach": 4, "tou_tou": 4, "dark_isle": 1, "dereth_graveyard": 4,
+		"invading_copper_cog_squire": 2, "invading_iron_blade_phalanx": 3,
+		"forge_knight_courier": 4, "forge_copper_observer": 2, "forge_aetherium_warden": 1,
+		"forge_burial_golem": 2, "forge_hollow_iron": 1,
+		"wood_golem": 2, "forge_sanctum_runner": 2, "forge_pyreal_guard": 3, "forge_golem_frame": 2,
+		"forge_menhir_calibrator": 1, "forge_kierien_spear": 1, "forge_sentinel_lens": 1, "quiddity_orb": 1,
+		Forge.ARRAY: 1, Forge.INFUSED_GEAR: 1, Forge.MAUL: 1,
+		"forge_stasis_lattice": 1, "forge_unravel": 1, "force": 1, Forge.SALVAGE: 1, Chronicle.CHORIZITE: 1,
 	}],
 	"Holtburg Wilds": ["holtburg", {
 		"holtburg": 4, "stonehold": 3, "arwic": 3, "yanshi": 3, "holtburg_menhir": 3, "alphus_menhir": 2, "lin": 4, "glenden": 2,
-		"olthoi_worker": 3, "olthoi_soldier": 2, "mosswart_shaman": 3, "drudge_skulker": 1, "banderling_scout": 1,
-		"creeper_mosswart": 3, "green_wasp": 3, "laigus_lugian": 1, "verdant_moarsman": 1, "great_mattekar": 1,
+		"olthoi_worker": 3, "olthoi_soldier": 2, "mosswart_shaman": 2, "banderling_scout": 1,
+		"creeper_mosswart": 2, "green_wasp": 3, "archer": 4, "laigus_lugian": 1, "verdant_moarsman": 1,
 		"plate_armoredillo": 2, "hoary_mattekar": 2, "dire_champion_monouga": 1,
-		"cragstone_axe": 1, "rally": 3, "mana_renewal": 2,
-		"adjas_gift": 1, "adjas_intervention": 2, "piercing_protection_other": 1, Chronicle.HEALTH_DRAUGHT: 2,
+		"cragstone_axe": 1, "elysa_longbow": 2, "piercing_protection_other": 1, "rally": 2, Tactics.SHIELD: 1,
+		"adjas_intervention": 2, Chronicle.HEALTH_DRAUGHT: 2, Chronicle.DISPEL_POTION: 1,
 	}],
 	"Linvak Waters": ["hebian_to", {
 		"hebian_to": 4, "nanto": 3, "kara": 3, "shoushi": 3, "linvak_menhir": 3, "east_linvak_menhir": 2, "mayoi": 3, "cragstone": 3,
-		"water_golem": 3, "glacial_golem": 3, "coral_golem": 3, "diamond_golem": 3,
-		"reedshark_elder": 3, "blue_wasp": 3, "gromnie_hatchling": 3, "virindi_servant": 3,
-		"black_cloud_bow": 3, "sword_lost_light": 3, "force": 3, "heal": 3,
+		"water_golem": 4, "glacial_golem": 3, "coral_golem": 3, "diamond_golem": 3,
+		"reedshark_elder": 3, "blue_wasp": 3, "gromnie_hatchling": 2, "virindi_servant": 3,
+		"black_cloud_bow": 1, "frost_iceball": 2, "sword_lost_light": 2, "force": 1, "heal": 2, Tactics.OMENS: 1,
+		"ice": 1, "belly_of_lead": 1, "nullify_item_magic": 1,
 	}],
 	"Obsidian Badlands": ["yaraq", {
 		"yaraq": 4, "al_arqas": 3, "samsur": 3, "khayyaban": 3, "tufa_menhir": 3, "obsidian_menhir": 2, "tufa": 3, "ayan": 3,
@@ -798,7 +867,8 @@ const RECIPES := {
 	KNATH_DECK: ["dereth_graveyard", {
 		"dereth_graveyard": 4, "dark_isle": 4, "tou_tou": 4, "mayoi": 4, "cragstone": 4, "hebian_to": 4,
 		"knath_shard": 4, "knath_resonator": 4, "knath_ynda": 4, "knath_borret": 4, "knath_mother": 3,
-		CONDUIT: 4, "quiddity_orb": 3, "belly_of_lead": 3, "nether_bolt": 4, "destructive_curse": 3,
+		CONDUIT: 4, "quiddity_orb": 2, "belly_of_lead": 3, "nether_bolt": 4, "destructive_curse": 1,
+		"forge_sanctum_runner": 2, Forge.INFUSED_GEAR: 1,
 	}],
 	"Asheron’s Crystal Ward": ["hebian_to", {
 		"hebian_to": 4, "cragstone": 4, "mayoi": 3, "linvak_menhir": 3, "east_linvak_menhir": 2, "eastham": 2,
@@ -857,7 +927,7 @@ const RECIPES := {
 	"Gaerlan’s Citadel": ["cistern", {
 		"cistern": 4, "tufa": 4, "tufa_menhir": 4, "obsidian_menhir": 4, "frostCistern": 4, "mayoi": 4,
 		"gaerlan_legend": 3, "harbinger": 3, "cinder": 3, "frost": 3, "earth": 3, "magma_golem": 3,
-		"flame_wave": 3, "ice": 3, "shock_wave": 3, "portal_recall": 3, "singularity_staff": 3, "atlan_sword": 3,
+		"flame_wave": 3, "ice": 3, "shock_wave": 2, Tactics.FLAME: 1, "portal_recall": 3, "singularity_staff": 3, "atlan_sword": 3,
 	}],
 	"Nuhmudira’s Blood Magic": ["al_arqas", {
 		"al_arqas": 4, "samsur": 4, "tufa": 4, "khayyaban": 4, "tufa_menhir": 4, "ayan": 4,
@@ -878,56 +948,58 @@ const RECIPES := {
 		"rally": 3, "heal": 3, "strength_other": 2,
 	}],
 	"Shadows of Tou-Tou": ["tou_tou", {
-		"dark_isle": 5, "singularity_caul": 5, "tou_tou": 6, "tufa": 4, "obsidian_menhir": 4,
+		"dark_isle": 4, "singularity_caul": 4, "tou_tou": 4, "dereth_graveyard": 4, "tufa": 4, "obsidian_menhir": 4,
 		"shadow_child": 4, "shadow_lieutenant": 4, "shadow_captain": 3, "shadow_phantom": 4,
 		"ler_rhan": 2, "black_ferah": 2, "baelzharon_legend": 2,
-		"nether_bolt": 2, "nether_streak": 2, "weakening_curse": 3, "destructive_curse": 1,
-		"atlan_sword": 3, "heart_of_shadow": 2, "flame_wave": 2,
+		"nether_bolt": 2, "nether_streak": 2, "weakening_curse": 2, "destructive_curse": 1,
+		"forge_shadow_courier": 3, "atlan_sword": 3, "oswald_dagger": 2,
 	}],
 	"Defenders of Timaru": ["timaru", {
 		"timaru": 8, "glenden": 4, "holtburg_menhir": 4, "cragstone": 4, "mayoi": 4,
 		"aun_drumspeaker": 4, "aun_warrior": 4, "aun_shaman": 4, "aun_windreave": 4, "royal_guardian": 3, "archer": 2,
-		"aun_pendant": 3, "armor_other": 1, "regeneration_other": 1, "mana_renewal": 2, "imperil_other": 4,
-		"adjas_gift": 1, "piercing_protection_other": 2, Chronicle.HEALTH_DRAUGHT: 1,
+		"aun_pendant": 3, "armor_other": 1, "mana_renewal": 1, "imperil_other": 2,
+		"strength_other": 3, "acid_stream": 2, "piercing_protection_other": 2, Chronicle.HEALTH_DRAUGHT: 1,
 	}],
 	"Blackmire Rising": ["blackmire_swamp", {
-		"blackmire_swamp": 8, "dark_isle": 4, "singularity_caul": 4, "al_arqas": 4, "yaraq": 4,
-		"ruuk_scamp": 4, "ruuk_seer": 3, "guruk_hulk": 4, "lava_moarsman": 1, "falatacot_missionary": 3,
-		"burun_ruuk_adherent": 2, "burun_ruuk_shaman": 2,
-		"sclavus_ritualist": 2, "falatacot_crest": 3, "nether_streak": 4, "destructive_curse": 4,
-		"drain_health": 3, "weakening_curse": 1,
+		"blackmire_swamp": 4, "dereth_graveyard": 4, "dark_isle": 4, "singularity_caul": 4, "al_arqas": 4, "yaraq": 4,
+		"ruuk_scamp": 4, "ruuk_seer": 3, "guruk_hulk": 2, "lava_moarsman": 3, "falatacot_missionary": 3,
+		"burun_ruuk_lout": 2, "burun_ruuk_ruffian": 2, "burun_ruuk_shaman": 2,
+		"sclavus_ritualist": 2, "falatacot_crest": 3, "nether_streak": 4, "destructive_curse": 3,
+		"drain_health": 2, "weakening_curse": 1,
 	}],
 	"Tuskers of Aphus Lassel": ["oolutanga_refuge", {
-		"oolutanga_refuge": 8, "ayan": 4, "yaraq": 4, "lin": 4, "holtburg_menhir": 4,
+		"oolutanga_refuge": 4, "samsur": 4, "ayan": 4, "yaraq": 4, "lin": 4, "holtburg_menhir": 4,
 		"tusker_guard": 1, "oolutanga_legend": 3, "tusker_crimsonback": 4, "tusker_liberator": 4, "tusker_redeemer": 4,
 		"fabled_tusker_paw": 3, "tusker_wand": 3, "drink": 3, "strength_other": 3,
 		"armor_other": 2, "regeneration_other": 2, "drain_health": 2, "flame": 2,
 	}],
 	"Hoshino Must Die": ["hoshino_fortress", {
-		"hoshino_fortress": 7, "dark_isle": 4, "blackmire_swamp": 4, "singularity_caul": 3, "cragstone": 3, "mayoi": 3,
+		"hoshino_fortress": 4, "dereth_graveyard": 3, "dark_isle": 4, "blackmire_swamp": 4, "singularity_caul": 3, "cragstone": 3, "mayoi": 3,
 		"hoshino_legend": 3, "spectral_minion": 4, "spectral_bushi": 3, "spectral_archer": 3,
 		"spectral_bloodmage": 3, "spectral_samurai": 3, "spectral_samurai_daimyo": 2, "iron_golem_samurai": 2,
 		"mirror_shard": 3, "enchanted_mnemosyne": 2, "mouryou_katana": 2, "nether_streak": 3, "weakening_curse": 3,
 	}],
 	"Aerbax’s Citadel": ["aerbax_citadel", {
-		"aerbax_citadel": 8, "cragstone": 4, "mayoi": 4, "hebian_to": 4, "linvak_menhir": 4,
+		"aerbax_citadel": 4, "eastham": 4, "cragstone": 4, "mayoi": 4, "hebian_to": 4, "linvak_menhir": 4,
 		"aerbax_legend": 3, "aerbaxs_apprentice": 3, "virindi_artificer": 3,
 		"hollow_minion": 3, "minion_leader": 3, "virindi_interrogator": 3,
-		"aerbax_mask_shard": 3, "east_gate_harmonic_crystal": 3, "quiddity_orb": 3,
-		"edicts_quiddity": 3, "belly_of_lead": 3, "force_arc": 3,
+		"aerbaxs_shadow": 2, "virindi_desecrator": 2, "tamed_virindi": 2,
+		"aerbax_mask_shard": 1, "east_gate_harmonic_crystal": 1, "quiddity_orb": 1,
+		"edicts_quiddity": 3, "belly_of_lead": 1, "force_arc": 1, "force": 2, "lightning_bolt": 2,
 	}],
 	"Geraine’s Hosts": ["dereth_graveyard", {
-		"dereth_graveyard": 6, "dark_isle": 4, "blackmire_swamp": 4, "city_neftet": 4, "ayan": 3, "tufa": 3,
-		"geraine_legend": 3, "filinuvekta_hieromancer": 3, "filinuvekta_exarch": 3, "gurog_henchman": 3,
-		"gurog_soldier": 3, "bloodstone": 3, "skeleton_lord": 3, "falatacot_missionary": 3,
-		"destructive_curse": 3, "nether_streak": 3, "drain_health": 3, "dericost_blade": 3,
+		"dereth_graveyard": 4, "singularity_caul": 2, "dark_isle": 4, "blackmire_swamp": 4, "city_neftet": 4, "ayan": 3, "tufa": 3,
+		"geraine_legend": 2, "filinuvekta_hieromancer": 2, "filinuvekta_exarch": 3, "gurog_henchman": 2,
+		"gurog_soldier": 3, "bloodstone": 2, "skeleton_lord": 3, "falatacot_missionary": 3, "filinuvekta_emissary": 1,
+		"destructive_curse": 1, "nether_streak": 3, "drain_health": 3, "dericost_blade": 3,
+		"fester_other": 2, "falatacot_crest": 2, "weakening_curse": 1,
 	}],
 	"The Book of Eibhil": ["dereth_graveyard", {
-		"dereth_graveyard": 8, "dark_isle": 4, "tou_tou": 4, "singularity_caul": 4, "blackmire_swamp": 4,
-		"geraine_legend": 3, "rytheran_legend": 3, "aerfalle_legend": 3, "skeleton": 4,
-		"spectral_minion": 4, "filinuvekta_hieromancer": 4,
+		"dereth_graveyard": 4, "hoshino_fortress": 4, "dark_isle": 4, "tou_tou": 4, "singularity_caul": 4, "blackmire_swamp": 4,
+		"geraine_legend": 2, "rytheran_legend": 3, "aerfalle_legend": 3, "skeleton": 4,
+		"spectral_minion": 3, "filinuvekta_hieromancer": 4, "shade_of_lord_rytheran": 1, "filinuvekta_emissary": 1,
 		"book_of_eibhil": 3, "eibhil_page": 3, "staff_of_aerfalle": 2,
-		"destructive_curse": 3, "nether_arc": 2, "fester_other": 2,
+		"destructive_curse": 1, "nether_arc": 2, "fester_other": 3, Tactics.WHISPERS: 1,
 	}],
 	ICE_TACHI_DECK: ["shoushi", {
 		"shoushi": 4, "yanshi": 4, "lin": 4, "glenden": 4, "mayoi": 4, "nanto": 4,
@@ -951,10 +1023,10 @@ const RECIPES := {
 	}],
 	FROST_DECK: [FROST_HAVEN, {
 		FROST_HAVEN: 8, "kara": 4, "east_linvak_menhir": 4, "glenden": 4, "lin": 4,
-		"snowman": 3, "snowman_sentry": 4, "two_headed_snowman": 3, "sam_snowman": 2, "elijah_snowman": 2,
-		FROST_MAYOR: 2, "abominable_snowman": 2, "frost_haven_penguin": 2, "scold": 1, "robert_snowman": 2,
-		"carrot_dagger": 2, "cold_shield": 2, "ice_badge": 1, "ice_box": 1, "winter_orb": 1,
-		"honorary_snowman_token": 1, "snowflake": 1, "deadly_iceball": 2, "huge_snowball": 1, "snow_pie": 1,
+		"snowman": 4, "snowman_sentry": 4, "two_headed_snowman": 3, "sam_snowman": 2, "elijah_snowman": 2,
+		FROST_MAYOR: 2, "abominable_snowman": 2, "frost_haven_penguin": 1, "scold": 1, "robert_snowman": 3,
+		"carrot_dagger": 3, "cold_shield": 3, "ice_badge": 1, "ice_box": 1,
+		"snowflake": 1, "deadly_iceball": 2, "huge_snowball": 1,
 	}],
 	FLOCK_DECK: ["holtburg", {
 		"holtburg": 4, "lin": 4, "glenden": 4, "tufa": 4, "ayan": 4, "mayoi": 4,
@@ -962,12 +1034,12 @@ const RECIPES := {
 		FEED_SACK: 4, "scatter_feed": 4, "ben_ten_tachi": 3, "armor_other": 3, "quiddity_orb": 3, "strength_other": 2,
 	}],
 	GRAVE_RAT_DECK: ["dereth_graveyard", {
-		"dereth_graveyard": 8, "dark_isle": 4, "tou_tou": 4, "singularity_caul": 4, "blackmire_swamp": 4,
+		"dereth_graveyard": 4, "hoshino_fortress": 4, "dark_isle": 4, "tou_tou": 4, "singularity_caul": 4, "blackmire_swamp": 4,
 		"grave_rat": 18, "dericost_tome": 4, "rytherans_apprentice": 4,
 		"skeleton": 3, "skeleton_bone_knight": 2, "book_of_eibhil": 2, "nether_bolt": 3,
 	}],
 	"House Mhoire": ["dereth_graveyard", {
-		"dereth_graveyard": 8, "dark_isle": 4, "blackmire_swamp": 4, "timaru": 4, "glenden": 4,
+		"dereth_graveyard": 4, "singularity_caul": 4, "dark_isle": 4, "blackmire_swamp": 4, "timaru": 4, "glenden": 4,
 		"mhoire_legend": 3, "lady_tairla_mhoire": 3, "mhoire_soldier": 4,
 		"mhoire_lieutenant": 4, "skeleton_warrior": 4,
 		"mhoire_sword_virtue": 4, "house_mhoire_shield": 4, "lord_cynreft_mhoires_signet_ring": 2,
@@ -980,7 +1052,7 @@ const RECIPES := {
 		"star_of_tukal": 3, "armor_other": 3, "mana_renewal": 3, "heal": 3, "strength_other": 3,
 	}],
 	"Lost City of Neftet": ["city_neftet", {
-		"city_neftet": 8, "al_arqas": 4, "yaraq": 4, "tufa": 4, "ayan": 4,
+		"city_neftet": 4, "samsur": 4, "al_arqas": 4, "yaraq": 4, "tufa": 4, "ayan": 4,
 		"lesser_mu_miyah": 3, "greater_mu_miyah": 3, "guardian_mu_miyah": 3, "horrible_mu_miyah": 3,
 		"baktshay_guard": 3, "anekshay": 3, "angry_desert_phyntos_swarm": 2, "agitated_desert_phyntos_swarm": 2,
 		"mu_miyah_channeller": 2, "ancient_tablet_of_the_crystal_staff_level_180": 3,
@@ -988,9 +1060,10 @@ const RECIPES := {
 	}],
 	"Blackmire Venom": ["blackmire_swamp", {
 		"holtburg": 4, "lin": 4, "dryreach": 4, "holtburg_menhir": 4, "blackmire_swamp": 4, "dark_isle": 4,
-		"red_phyntos_wasp": 4, "mire_phyntos_wasp": 4, "gold_phyntos_wasp": 4, "virulent_grievver": 4,
-		"tunnelling_grievver": 4, "spectral_emerald_assassin": 3, "filinuvekta_hieromancer": 3,
-		"fester_other": 3, "acid_stream": 4, "armor_other": 3,
+		"red_phyntos_wasp": 2, "mire_phyntos_wasp": 3, "gold_phyntos_wasp": 2, "virulent_grievver": 4,
+		"tunnelling_grievver": 4, "spectral_emerald_assassin": 2, "filinuvekta_hieromancer": 3,
+		"spiked_grievver": 3, "forge_mire_venom": 2, "grievver_spawn": 2,
+		"fester_other": 3, "acid_stream": 4, "armor_other": 2,
 	}],
 	"Glenden Sky Patrol": ["glenden", {
 		"glenden": 5, "lin": 4, "holtburg_menhir": 3, "cragstone": 4, "mayoi": 4, "linvak_menhir": 4,
@@ -1003,29 +1076,33 @@ const RECIPES := {
 		"kresovus_legend": 3, "might_of_the_lugians": 4, "mana_renewal": 4, "armor_other": 3, "flame_wave": 3,
 	}],
 	"Quiddity Countermagic": ["aerbax_citadel", {
-		"aerbax_citadel": 5, "cragstone": 4, "mayoi": 4, "eastham": 4, "linvak_menhir": 4, "east_linvak_menhir": 3,
-		"virindi_puppet": 4, "virindi_servant": 4, "virindi_director": 3, "virindi_executor": 3, "aerbax_legend": 2,
-		"devour_all_magic_other": 4, "belly_of_lead": 4, "portal_recall": 3, "nullify_creature_magic": 1, Chronicle.DISPEL_POTION: 1,
-		"nullify_item_magic": 2, "edicts_quiddity": 3, "force_arc": 2,
+		"aerbax_citadel": 4, "hebian_to": 1, "cragstone": 4, "mayoi": 4, "eastham": 4, "linvak_menhir": 4, "east_linvak_menhir": 3,
+		"virindi_puppet": 4, "virindi_servant": 4, "virindi_director": 1, "virindi_executor": 2, "aerbax_legend": 1,
+		"virindi_inquisitor": 2, "virindi_desecrator": 2, "virindi_artificer": 2,
+		"devour_all_magic_other": 2, "belly_of_lead": 2, "portal_recall": 2, "nullify_creature_magic": 1, Chronicle.DISPEL_POTION: 1,
+		"nullify_item_magic": 2, "edicts_quiddity": 2, "force": 1, Tactics.DISPEL: 1, "forge_stasis_lattice": 2, "quiddity_orb": 2,
 	}],
 }
 
 const PRESET_FEATURED := {
-	Grave.GRAVE_DECK: ["wight_captain", "Use the daytime summons to hold the field, then raise your Wights and tighten your attacks at Evensong."],
-	Grave.JESTER_DECK: [Grave.JESTER, "Wager with the Decks of Eyes and Hands, spread burials, and replay a lost wager with the Wild Card."],
-	Drudge.DECK: [Drudge.AVIATOR, "Raid with fast Drudges, launch Balloons over ground blockers, and strengthen the horde with Bonecrunch."],
-	Forge.SANCTUM_DECK: [Forge.MAUL, "Play free Constructs to discount Assembly, then stack Equipment on one bearer. Kaytin can refit an equipped starter into a Colossus."],
-	Forge.PRISM_DECK: ["forge_knight_courier", "Tap different colors for Prismwork, use the Gear Knight relay to discount Recover the Aetherium, and exploit the Array with artifact removal."],
+	Grave.GRAVE_DECK: ["wight_captain", "Hold off flyers with Spectral Archers, recover fallen summons with the Page of Eibhil, and raise the Undead at Evensong."],
+	Grave.JESTER_DECK: [Grave.JESTER, "Hold the lanes with Spectral Archers while you wager with the Decks of Eyes and Hands. Raise buried Undead at night."],
+	Drudge.DECK: [Drudge.AVIATOR, "Send Prowlers and Robber Barons along the ground while the Aviator launches Balloons. Bonecrunch strengthens the whole horde."],
+	Forge.SANCTUM_DECK: [Forge.MAUL, "Discount Assembly with free Constructs and hold the line with Foundry Guardians. Fit Aetherium-infused Gear to draw a card, then stack Equipment for the Sanctum Maul."],
+	Forge.WORKSHOP_DECK: [Forge.ATAMARR_AEGIS, "Give one Construct three different upgrades to unlock Twin Blow. Protect your bearer with Atamarr’s shield and rebuild after removal with Gear Knight Construction."],
+	Forge.PRISM_DECK: ["forge_knight_courier", "Tap different colors for Prismwork and use cheap artifacts to assemble Guardians and Colossi. Use the Array to turn opposing permanents into targets for artifact removal."],
 	ICE_TACHI_DECK: [ICE_TACHI, "Follow the Green Mire directions to the Mucker. Fit the Ice Tachi to bind opposing lanes while your Mosswarts attack."],
 	REED_MASKS_DECK: [BRAGARA, "Aerbax’s altered Mosswarts train four young scouts. Each distinct Reed Mask makes the others hit harder."],
 	LOST_LIGHT_DECK: [LOST_LIGHT_SWORD, "Find the Sword, fit it to a Guardian or Lich, then use all three Fire Infusions to unlock Twin Blow."],
-	FROST_DECK: [FROST_MAYOR, "Robert finds a Carrot Dagger. Cold Shields and the Ice Box ward the Snowmen, and Snowflake rewards throwing iceballs at enemy summons."],
+	FROST_DECK: [FROST_MAYOR, "Robert finds a Carrot Dagger. Cold Shields and the Ice Box protect the Snowmen with Barriers. Snowflake rewards throwing iceballs at enemy summons."],
 	FLOCK_DECK: [COLONEL, "Pogget, Feed Sacks and Roosters hatch Chicken flocks. Mix green, red and blue mana to activate Confluence."],
 	KNATH_DECK: ["knath_mother", "Tune a Leyline Conduit to the mana you need. Its first channel each turn gives the K’nath +1 attack, and the Mother readies spent Conduits."],
 	FOUNDRY_DECK: ["obsidian_golem", "Equip Sandstone and Obsidian Golems to unlock Temper. Atlan Sword starts the attack and Singularity Axe can ready its bearer for another swing."],
-	ARSENAL_DECK: ["kierien_watcher", "Power Gear Knights with Aetherium Cores. Copper Cog Guardian wards equipped Constructs, and Kierien binds the enemies across from them."],
+	ARSENAL_DECK: ["kierien_watcher", "Power Gear Knights with Aetherium Cores. Copper Cog Guardian gives Constructs with fitted gear Barriers, and Kierien binds the enemies across from them."],
 	"Elysa starter": ["rebel", "Learn the lanes with Elysa’s Isparian troops and green-blue magic."],
 	"Gaerlan starter": ["harbinger", "Learn the lanes with Gaerlan’s fire, frost, and earth summons."],
+	"Holtburg Wilds": ["hoary_mattekar", "Glenden Bowmen guard the sky while Mosswart Shamans help summon Mattekars. Keep mana ready for Last-Second Shield."],
+	"Linvak Waters": ["water_golem", "Set up aquatic Golems and use Portal Omens to find the next threat. Recast it when you need another look."],
 	"Asheron’s Crystal Ward": ["asheron_legend", "Bind enemy lanes and hold the line with Asheron’s golems."],
 	"Hopeslayer’s Sending": ["baelzharon_legend", "Break through with the Hopeslayer’s Shadows and direct damage."],
 	"Martine’s Singularity": ["martine_legend", "Turn Martine’s Virindi Resonance into stronger War Magic."],
@@ -1035,18 +1112,18 @@ const PRESET_FEATURED := {
 	"The Olthoi Brood": ["young_olthoi_queen", "Fill the lanes with cheap Olthoi. Grow the hive with shared stats, Haste, Venom, and Trample."],
 	OLTHOI_QUEEN_DECK: [OLTHOI_QUEEN_CARD, "The Royal Hive’s story deck. Workers, Warriors, and Needlers establish the brood before the Queen and Strength of Earth take over."],
 	"Elysa’s Deliverance": ["elysa_legend", "Bring the Isparian resistance together and punish Olthoi with Elysa’s arrow."],
-	"Gaerlan’s Citadel": ["gaerlan_legend", "Ready Gaerlan’s Elementals for another attack, then keep lanes clear with War Magic."],
+	"Gaerlan’s Citadel": ["gaerlan_legend", "Ready Gaerlan’s Elementals for another attack. Keep Quick Flame available to finish a wounded summon or the opposing player."],
 	"Nuhmudira’s Blood Magic": ["nuhmudira_legend", "Fight alongside the Zharalim and trade health for power over the opposing lane."],
 	"Oswald’s Daggers": ["oswald_legend", "Take the lane with Oswald, his blades, and MacTavish."],
 	"Ben Ten’s Celestial Hand": ["ben_ten_statue", "Start in Yanshi and fight with Celestial Hand warriors, Ben Ten’s Tachi, and her Crystal."],
-	"Shadows of Tou-Tou": ["shadow_lieutenant", "Use violet Void Magic to weaken blockers, then launch coordinated Shadow attacks."],
-	"Defenders of Timaru": ["aun_drumspeaker", "Rally the Aun at Timaru, heal damaged summons, and use Imperil to break through a lane."],
-	"Blackmire Rising": ["falatacot_missionary", "Hold early lanes with Ruuk Adherents, then weaken blockers with Ruuk Shamans and Seers before a Guruk charges."],
+	"Shadows of Tou-Tou": ["shadow_lieutenant", "Weaken blockers with Void Magic, then attack with a fitted Shadow Courier to rally your other Shadows."],
+	"Defenders of Timaru": ["aun_drumspeaker", "Build a line of Aun Tumeroks, clear a blocker with Acid Stream, then use Strength Other to power up the whole line."],
+	"Blackmire Rising": ["falatacot_missionary", "Contest early lanes with Ruuk Louts and Ruffians. Shamans and Seers weaken blockers before the Guruks charge."],
 	"Tuskers of Aphus Lassel": ["tusker_liberator", "Fight from Oolutanga’s Refuge with hasty Tuskers, shared strength, and the Fabled Tusker Paw."],
 	"Hoshino Must Die": ["hoshino_legend", "Raise Spectral Bushi and Samurai Golems. Use Enchanted Mnemosynes to shield the fortress line."],
-	"Aerbax’s Citadel": ["aerbax_legend", "Build an army of Virindi and Hollow Minions, then let Aerbax augment the whole formation."],
+	"Aerbax’s Citadel": ["aerbax_legend", "Deploy Virindi and Hollow Minions early. Use bolts to clear a position, then let Aerbax augment the formation."],
 	"Geraine’s Hosts": ["geraine_legend", "Geraine drains enemy summons while Gurog and Filinuvekta hold the lanes."],
-	"The Book of Eibhil": ["book_of_eibhil", "Curse opposing summons with the Book and recover fallen allies with Rytheran and the loose page."],
+	"The Book of Eibhil": ["book_of_eibhil", "Use Dericost Whispers to bury Undead for Rytheran, then Recast it to dig for the Book and the loose page."],
 	GRAVE_RAT_DECK: ["grave_rat", "Eighteen Grave Rats form packs that grow across the board. Stock your graveyard with Dericost Tomes, then raise Undead with Rytheran’s Apprentice."],
 	"House Mhoire": ["mhoire_legend", "Rebuild the Mhoire line with the Sword of Virtue, the House shield, and group healing."],
 	"Alliance of Linvak Tukal": ["kresovus_legend", "Kresovus strengthens the Lugians, and the Star of Tukal hits Shadow blockers harder."],
@@ -1054,7 +1131,7 @@ const PRESET_FEATURED := {
 	"Blackmire Venom": ["virulent_grievver", "Send venomous Phyntos Wasps and Grievvers through to win at ten poison counters."],
 	"Glenden Sky Patrol": ["archer", "Phyntos Wasps fly over ground defenders while Glenden Bowmen and equipped archers guard the sky."],
 	"Linvak Overrun": ["kresovus_legend", "Ramp into Kresovus’s Lugians and give the whole formation Trample for a finishing attack."],
-	"Quiddity Countermagic": ["virindi_director", "Prepare Devour All Magic, bind enemy summons, and strip equipment and enchantments with the Nullify spells."],
+	"Quiddity Countermagic": ["virindi_director", "Hold the lanes with early Virindi and Stasis Lattice. Save Dispel Weave to counter a spell and Nullify to remove a permanent."],
 }
 
 static func preset_names() -> Array:

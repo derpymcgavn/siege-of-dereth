@@ -4,7 +4,7 @@ signal room_ready(code: String)
 signal received(packet: Dictionary)
 signal ended(message: String)
 signal chat_availability_changed(available: bool)
-signal chat_received(text: String, own: bool)
+signal chat_received(text: String, own: bool, username: String)
 signal chat_notice(message: String)
 
 const PROTOCOL := 1
@@ -113,7 +113,7 @@ func _control(packet: Variant) -> void:
 			var text: Variant = packet.get("text")
 			var own: Variant = packet.get("own")
 			if chat_available and text is String and text.length() <= MAX_CHAT_CHARACTERS and own is bool:
-				chat_received.emit(text, own)
+				chat_received.emit(text, own, "")
 		"chat_notice":
 			var message: Variant = packet.get("message")
 			if chat_available and message is String: chat_notice.emit(message.left(180))

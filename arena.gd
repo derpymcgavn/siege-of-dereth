@@ -710,6 +710,7 @@ func _animate(cue: Dictionary, previous: Dictionary, snapshot: Dictionary) -> vo
 	if not title.is_empty(): color = ELEMENT_INK.get(cue.get("mana_color", Catalog.CARDS[card][1]), color)
 	var hero := _location(seat, -1) + Vector3.UP * 1.12
 	var target_lane := -1 if zone in ["face", "foe_enchantment", "foe_land"] else lane
+	if cue.kind == "attack" and zone == "foe": target_lane = int(cue.get("block_lane", lane))
 	if zone == "foe_equipment": target_lane = int(cue.get("equipment_lane", -1))
 	var end := _location(seat if zone == "own" or zone == "none" else 1 - seat, target_lane) + Vector3.UP * .89
 	if cue.has("wager"):
@@ -756,7 +757,7 @@ func _animate(cue: Dictionary, previous: Dictionary, snapshot: Dictionary) -> vo
 			_aid_lanes(seat, cue.get("aun_rally", []), color, "+1 ATK")
 			_aid_lanes(seat, cue.get("hive_lanes", []), color, "Hive")
 			_aid_lanes(seat, cue.get("augmented", []), color, "+1 / +1")
-			_aid_lanes(seat, cue.get("warded_lanes", []), ELEMENT_INK.blue, "Warded")
+			_aid_lanes(seat, cue.get("warded_lanes", []), ELEMENT_INK.blue, "Barrier")
 			if cue.get("carrot_found", false): _float_text(end, "Carrot Dagger", Color("#ffd29a"))
 			if cue.has("loot_found"): _float_text(end, Catalog.card_name(cue.loot_found), Color("#ffe6a6"))
 			if not cue.get("bound_lanes", []).is_empty():
@@ -784,13 +785,18 @@ func _animate(cue: Dictionary, previous: Dictionary, snapshot: Dictionary) -> vo
 		"attack":
 			scene_label.text = "%s swoops in" % title if cue.get("flying", false) else "%s strikes" % title
 			var attacker: Node3D = previous.get(Vector2i(seat, lane))
-			var defender: Node3D = leaders[1 - seat] if zone == "face" else previous.get(Vector2i(1 - seat, lane))
+			var defender: Node3D = leaders[1 - seat] if zone == "face" else previous.get(Vector2i(1 - seat, target_lane))
+			var blockers: Array = cue.get("block_lanes", [])
 			var attacker_point := _location(seat, lane) + Vector3.UP * .89
 			var hits: Array = cue.get("strikes", [cue])
 			var impact := func(hit: Dictionary) -> void:
 				_combat_impact(hit, attacker, defender, end, attacker_point, seat)
 			var strike := func() -> void:
 				if not hits.is_empty(): impact.call(hits[0])
+				if blockers.size() > 1:
+					var support: Node3D = previous.get(Vector2i(1 - seat, blockers[1]))
+					if is_instance_valid(support): _play_native(support, "attack", .40)
+					_aid_lanes(1 - seat, [blockers[1]], color, "Intercept")
 				var enemy_hero := _location(1 - seat, -1) + Vector3.UP * 1.30
 				if cue.has("poison"):
 					_after(.21, func() -> void:
@@ -844,7 +850,7 @@ func _animate(cue: Dictionary, previous: Dictionary, snapshot: Dictionary) -> vo
 				_charge(attacker, end, strike, cue.get("flying", false), follow_up)
 		"damage":
 			scene_label.text = title
-			var texture := "ember" if card in ["flame", "infernae"] else ("frost" if card in ["ice", "lightning_bolt"] else ("life" if card == "acid_stream" else "force"))
+			var texture := "ember" if card in ["flame", "infernae", Catalog.Tactics.FLAME] else ("frost" if card in ["ice", "lightning_bolt"] else ("life" if card == "acid_stream" else "force"))
 			var snowball := card in Catalog.SNOWBALL_SPELLS
 			if snowball: texture = "frost"
 			var caster := leaders[seat]
@@ -887,7 +893,7 @@ func _animate(cue: Dictionary, previous: Dictionary, snapshot: Dictionary) -> vo
 			_burst(end, color, "frost" if card == Catalog.ICE_TACHI else "life", 9, .72)
 			_glow_at(end, color, 2.6, .72)
 			if cue.kind == "heal": _float_text(end, "+%d" % int(cue.amount), Color("#c5ffd1"))
-			if cue.get("warded", false): _float_text(end, "Warded", Color("#a5e4ff"))
+			if cue.get("warded", false): _float_text(end, "Barrier", Color("#a5e4ff"))
 			if cue.get("tachi_bound", false):
 				var bound := _location(1 - seat, lane) + Vector3.UP * .7
 				_burst(bound, ELEMENT_INK.blue, "frost", 17, .75)
@@ -927,7 +933,7 @@ func _animate(cue: Dictionary, previous: Dictionary, snapshot: Dictionary) -> vo
 					"poison_ward":
 						_float_text(hero, "Potion ready", ELEMENT_INK.violet)
 					"ward":
-						_aid_lanes(seat, cue.warded_lanes, color, "Ward %d" % int(cue.amount))
+						_aid_lanes(seat, cue.warded_lanes, color, "Barrier %d" % int(cue.amount))
 					"mana":
 						_float_text(hero, "+%d mana" % int(cue.amount), color)
 					_:
@@ -967,7 +973,7 @@ func _animate(cue: Dictionary, previous: Dictionary, snapshot: Dictionary) -> vo
 				_roll_snowball(1 - seat, cue.wave_damage, color)
 			elif card == "snow_pie":
 				if cue.restored > 0: _float_text(hero, "+%d HP" % cue.restored, ELEMENT_INK.green)
-				_aid_lanes(seat, cue.get("warded_lanes", []), ELEMENT_INK.blue, "Warded")
+				_aid_lanes(seat, cue.get("warded_lanes", []), ELEMENT_INK.blue, "Barrier")
 			else:
 				for affected: int in cue.get("lanes", []):
 					var point := _location(1 - seat if card == "flame_wave" else seat, affected) + Vector3.UP * .87
@@ -999,7 +1005,7 @@ func _animate(cue: Dictionary, previous: Dictionary, snapshot: Dictionary) -> vo
 			_aid_lanes(seat, cue.get("leyfed_lanes", []), color, "+1 ATK")
 		"turn":
 			scene_label.text = "Round %d · %s’s turn" % [int(snapshot.round), snapshot.sides[seat].name]
-			_aid_lanes(seat, cue.get("warded_lanes", []), ELEMENT_INK.blue, "Warded")
+			_aid_lanes(seat, cue.get("warded_lanes", []), ELEMENT_INK.blue, "Barrier")
 			for tick: Dictionary in cue.get("curse_ticks", []):
 				var cursed := _location(1 - seat, tick.lane) + Vector3.UP * .89
 				_spell_impact(cursed, ELEMENT_INK.violet, "portal", tick.damage)

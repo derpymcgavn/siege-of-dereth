@@ -4,7 +4,7 @@ const Catalog := preload("res://catalog.gd")
 const GameRules := preload("res://match_rules.gd")
 const Battlefields := preload("res://battlefields.gd")
 const RelayClient := preload("res://relay_client.gd")
-const PROTOCOL := 31
+const PROTOCOL := 34
 const DEFAULT_PORT := 27881
 const PORTAL := "https://siege.derptide.net"
 const OFFICIAL_RELAY := "wss://siege.derptide.net/duel"
@@ -46,6 +46,10 @@ static func portal_url() -> String:
 		if location != null: return str(location.origin)
 	return PORTAL
 
+static func lobby_url() -> String:
+	var portal := portal_url()
+	return ("wss://" if portal.begins_with("https://") else "ws://") + portal.get_slice("://", 1) + "/api/lobby"
+
 func _ready() -> void:
 	multiplayer.connected_to_server.connect(_joined)
 	multiplayer.connection_failed.connect(_connection_failed)
@@ -63,7 +67,9 @@ func _ready() -> void:
 	relay.ended.connect(leave)
 
 func solo(deck: Dictionary, opponent := {}, site := Battlefields.DEFAULT, chapter := "") -> void:
-	if not Catalog.valid_deck(deck):
+	var problem := Catalog.deck_problem(deck)
+	if not problem.is_empty():
+		_set_message(problem)
 		return
 	_stop()
 	mode = "solo"
@@ -73,7 +79,9 @@ func solo(deck: Dictionary, opponent := {}, site := Battlefields.DEFAULT, chapte
 	_start(deck, opponent if Catalog.valid_deck(opponent) else Catalog.starter("Gaerlan"), true)
 
 func host(deck: Dictionary, port: int, site := Battlefields.DEFAULT) -> void:
-	if not Catalog.valid_deck(deck):
+	var problem := Catalog.deck_problem(deck)
+	if not problem.is_empty():
+		_set_message(problem)
 		return
 	_stop()
 	var peer := ENetMultiplayerPeer.new()
@@ -94,7 +102,9 @@ func host(deck: Dictionary, port: int, site := Battlefields.DEFAULT) -> void:
 	_set_message("Waiting for another player on UDP %d. Join using %s." % [port, lan])
 
 func join(deck: Dictionary, address: String, port: int) -> void:
-	if not Catalog.valid_deck(deck):
+	var problem := Catalog.deck_problem(deck)
+	if not problem.is_empty():
+		_set_message(problem)
 		return
 	address = address.strip_edges()
 	if address.is_empty():
@@ -129,7 +139,10 @@ func join_online(deck: Dictionary, url: String, invite_text: String) -> void:
 	_open_relay(deck, url.strip_edges(), code, Battlefields.DEFAULT, false)
 
 func _open_relay(deck: Dictionary, url: String, code: String, site: String, listed: bool) -> void:
-	if not Catalog.valid_deck(deck): return
+	var problem := Catalog.deck_problem(deck)
+	if not problem.is_empty():
+		_set_message(problem)
+		return
 	if not RelayClient.valid_url(url):
 		_set_message("Enter a relay URL starting with wss:// or paste a full invite.")
 		return
@@ -165,8 +178,9 @@ func _relay_packet(packet: Dictionary) -> void:
 		"deck":
 			if mode != "host" or game != null: return
 			var deck: Variant = packet.get("deck")
-			if packet.get("protocol") != PROTOCOL or not Catalog.valid_deck(deck):
-				_send_relay({"type": "message", "data": "The host could not accept this deck or game version."})
+			var problem := Catalog.deck_problem(deck) if packet.get("protocol") == PROTOCOL else "Use the same game version as the host."
+			if not problem.is_empty():
+				_send_relay({"type": "message", "data": problem})
 				return
 			_start(local_deck, deck, false)
 		"action":
@@ -207,8 +221,9 @@ func _offer_deck(protocol: int, home: String, cards: Array) -> void:
 	if mode != "host" or sender <= 1 or game != null:
 		return
 	var proposed := {"home": home, "cards": cards}
-	if protocol != PROTOCOL or not Catalog.valid_deck(proposed):
-		_receive_message.rpc_id(sender, "The host could not accept this deck or game version.")
+	var problem := Catalog.deck_problem(proposed) if protocol == PROTOCOL else "Use the same game version as the host."
+	if not problem.is_empty():
+		_receive_message.rpc_id(sender, problem)
 		return
 	guest_id = sender
 	_start(local_deck, proposed, false)
@@ -237,7 +252,7 @@ func _receive_message(text: String) -> void:
 func _start(first_deck: Dictionary, second_deck: Dictionary, solo_match: bool) -> void:
 	game = GameRules.new()
 	game.rng.randomize()
-	game.start([first_deck, second_deck], solo_match, story_opponent)
+	game.start([first_deck, second_deck], solo_match, story_opponent, true)
 	match_id = Crypto.new().generate_random_bytes(16).hex_encode()
 	message = ""
 	_publish()
@@ -257,17 +272,20 @@ func _act(seat: int, expected: int, action: String, index: int, zone: String, la
 		return
 	message = ""
 	_publish()
-	if mode == "solo" and game.turn == 1 and game.winner == -1:
+	if mode == "solo" and game.decision_owner() == 1 and game.winner == -1:
 		_schedule_computer(generation)
 
 func _schedule_computer(issued_generation: int) -> void:
 	get_tree().create_timer(.38).timeout.connect(func() -> void:
-		if generation != issued_generation or mode != "solo" or game.turn != 1 or game.winner != -1:
+		if generation != issued_generation or mode != "solo" or game.decision_owner() != 1 or game.winner != -1:
 			return
 		var move: Array = game.computer_action()
-		game.apply(1, move[0], move[1], move[2], move[3])
+		var error: String = game.apply(1, move[0], move[1], move[2], move[3])
+		if not error.is_empty():
+			push_error("Computer move rejected: " + error)
+			return
 		_publish()
-		if game.turn == 1 and game.winner == -1:
+		if game.decision_owner() == 1 and game.winner == -1:
 			_schedule_computer(issued_generation)
 	)
 

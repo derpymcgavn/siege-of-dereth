@@ -179,6 +179,7 @@ func configure(deck_store: RefCounted, play_callback: Callable, inspector: Contr
 	list.add_theme_constant_override("separation", 3)
 	deck_scroll.add_child(list)
 	save_label = UI.label("", 13, UI.MUTED)
+	save_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	editing.add_child(save_label)
 	play_button = UI.button("Play solo with this deck", func() -> void: play_solo.call(), "icon-solo")
 	play_button.name = "PlayDeck"
@@ -402,7 +403,7 @@ func _collection_order() -> Array:
 
 func _change_count(key: String, difference: int) -> void:
 	var cards: Array = store.current().cards
-	if difference > 0 and cards.size() < Catalog.DECK_SIZE and cards.count(key) < store.owned_copies(key):
+	if difference > 0 and store.can_add_card(key):
 		cards.append(key)
 	elif difference < 0 and cards.has(key):
 		cards.erase(key)
@@ -427,6 +428,9 @@ func _refresh_deck_list() -> void:
 		var title := UI.label("%d× %s" % [counts[key], Catalog.card_name(key)], 15)
 		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		if not Catalog.unlimited_deck_copies(key) and Catalog.deck_copy_count(store.current().cards, key) > Catalog.STANDARD_COPY_LIMIT:
+			title.add_theme_color_override("font_color", UI.GOLD)
+			title.tooltip_text = "Remove copies to meet the %d-copy limit." % Catalog.STANDARD_COPY_LIMIT
 		line.add_child(title)
 		var remove := UI.button("−", func() -> void: _change_count(key, -1))
 		remove.name = "Remove_" + key
@@ -440,17 +444,18 @@ func _refresh_collection_counts() -> void:
 		var tile: Button = available_cards[key]
 		var held: int = store.owned_copies(key)
 		var in_deck: int = store.current().cards.count(key)
-		tile.disabled = store.current().cards.size() >= Catalog.DECK_SIZE or in_deck >= held
+		tile.disabled = not store.can_add_card(key)
 		tile.set_count(in_deck)
-		if store.collection != null and not store.admin_collection:
-			if key == "grave_rat":
-				var status := "%d in deck · Any number" % in_deck if held > 0 else "Locked · Defeat Lord Rytheran"
-				tile.copies.text = status
-				tile.tooltip_text = "%s\n%s\n%s" % [Catalog.card_name(key), status, Catalog.rules_text(key)]
-				continue
-			tile.copies.text = "%d in deck · %d owned" % [in_deck, held] if held > 0 else "Locked"
-			tile.tooltip_text = "%s\n%d in deck · %d owned%s\n%s" % [Catalog.card_name(key), in_deck, held,
-				" · Locked" if held == 0 else "", Catalog.rules_text(key)]
+		var format_hint := "Any number" if Catalog.unlimited_deck_copies(key) else "Max %d" % Catalog.STANDARD_COPY_LIMIT
+		if held == 0:
+			tile.copies.text = "Locked · Defeat Lord Rytheran" if key == "grave_rat" else "Locked"
+		elif Catalog.unlimited_deck_copies(key) or store.admin_collection or store.collection == null:
+			tile.copies.text = "%d in deck · %s" % [in_deck, format_hint]
+		else:
+			tile.copies.text = "%d in deck · %d owned" % [in_deck, held]
+		var details: String = tile.copies.text
+		if not details.ends_with(format_hint): details += " · " + format_hint
+		tile.tooltip_text = "%s\n%s\n%s" % [Catalog.card_name(key), details, Catalog.rules_text(key)]
 
 func _update_count() -> void:
 	var deck: Dictionary = store.current()
@@ -459,13 +464,14 @@ func _update_count() -> void:
 	for key: String in deck.cards:
 		if Catalog.is_home(key): sources += 1
 	mana_label.text = "%d locations" % sources
-	play_button.disabled = not store.can_play(deck)
+	var problem: String = store.play_problem(deck)
+	play_button.disabled = not problem.is_empty()
 	count_label.add_theme_color_override("font_color", UI.GOLD if play_button.disabled else UI.MINT)
 	save_label.text = "Decks are saved on this device."
 	if store.save_failed:
 		save_label.text = "Could not save; edits are available for this session."
-	elif Catalog.valid_deck(deck) and not store.can_play(deck):
-		save_label.text = "Unlock the missing cards on this device to play this deck."
+	elif not problem.is_empty():
+		save_label.text = problem
 
 func _type_group(kind: String) -> int:
 	if kind == "town": return 1

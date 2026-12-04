@@ -202,7 +202,7 @@ internal static partial class Portal
         MaxAge = TimeSpan.FromHours(12)
     };
 
-    private static bool AccountRequest(HttpContext context, IHostEnvironment environment)
+    internal static bool AccountRequest(HttpContext context, IHostEnvironment environment)
     {
         if (!context.Request.IsHttps &&
             !(environment.IsDevelopment() && context.Connection.RemoteIpAddress is { } ip && System.Net.IPAddress.IsLoopback(ip)))

@@ -8,22 +8,25 @@ const Catalog := preload("res://catalog.gd")
 const BoardCard := preload("res://board_card.gd")
 const UI := preload("res://dat_ui.gd")
 
-const SLOT_SIZE := Vector2(104, 132)
-const CARD_HEIGHT := 122.0
-
+var compact := false
+var slot_size := Vector2(104, 132)
+var card_height := 122.0
 var stacks := {}
 var lands: Array[Dictionary] = []
 var actionable := false
 var can_target := Callable()
 
 func _ready() -> void:
+	if compact:
+		slot_size = Vector2(72, 65)
+		card_height = 62.0
 	add_theme_constant_override("separation", 3)
 	for color: String in Catalog.COLORS:
 		var column := VBoxContainer.new()
 		column.add_theme_constant_override("separation", 1)
 		add_child(column)
 		var pile := Control.new()
-		pile.custom_minimum_size = SLOT_SIZE + Vector2(6, 0)
+		pile.custom_minimum_size = slot_size + Vector2(6, 0)
 		column.add_child(pile)
 		var menu := MenuButton.new()
 		menu.name = "LandStack_" + color
@@ -89,7 +92,7 @@ func _add_land(key: String, index: int, tapped: bool) -> void:
 	var button := Button.new()
 	button.name = "TapLand_%d" % index
 	button.accessibility_name = Catalog.card_name(key)
-	button.size = SLOT_SIZE
+	button.size = slot_size
 	BoardCard.flatten_button(button)
 	button.pressed.connect(_select_land.bind(index))
 	button.gui_input.connect(func(event: InputEvent) -> void:
@@ -105,7 +108,7 @@ func _add_land(key: String, index: int, tapped: bool) -> void:
 	var face := BoardCard.new()
 	face.name = "Face"
 	button.add_child(face)
-	face.place(key, SLOT_SIZE / 2.0, CARD_HEIGHT, tapped)
+	face.place(key, slot_size / 2.0, card_height, tapped)
 	var refresh := _refresh_outline.bind(button, face)
 	button.mouse_entered.connect(refresh)
 	button.mouse_exited.connect(refresh)

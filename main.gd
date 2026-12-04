@@ -18,12 +18,13 @@ const Progression := preload("res://progression.gd")
 const StoryScreen := preload("res://story_screen.gd")
 const OnlineLobby := preload("res://online_lobby.gd")
 const DuelChat := preload("res://duel_chat.gd")
+const LobbyConnection := preload("res://lobby_connection.gd")
 const BootUpdate := preload("res://boot_update.gd")
 const TABLE_SHADER := preload("res://battle_table.gdshader")
 const TABLE_EDGE := Color("#685842")
 const TABLE_INK := Color("#20221f")
-const SUMMON_SLOT := Vector2(164, 158)
-const SUMMON_HEIGHT := 138.0
+const SUMMON_SLOT := Vector2(179, 170)
+const SUMMON_HEIGHT := 152.0
 const HAND_CARD_WIDTH := 114
 const BROWSER_ART_PATH := "/tmp/siege-native-art.pck"
 
@@ -48,6 +49,10 @@ var account_settings_button: Button
 var battle_sound := true
 var duel_chat: DuelChat
 var chat_button: Button
+var lobby_connection: LobbyConnection
+var general_chat: DuelChat
+var general_chat_button: Button
+var online_count: Label
 var solo_preset := "Gaerlan starter"
 var solo_trial := ""
 var port := Session.DEFAULT_PORT
@@ -55,6 +60,8 @@ var arena: Control
 var arena_stash: Control
 var target_updates: Array[Callable] = []
 var hand_scroll: ScrollContainer
+var arena_hud: Control
+var arena_decisions: Control
 var land_rows := {}
 var summon_faces := {}
 var board_effect := -1
@@ -148,6 +155,15 @@ func _ready() -> void:
 	duel_chat.relay = session.relay
 	duel_chat.indicator_changed.connect(_refresh_chat_button)
 	add_child(duel_chat)
+	lobby_connection = LobbyConnection.new()
+	add_child(lobby_connection)
+	general_chat = DuelChat.new()
+	general_chat.relay = lobby_connection
+	general_chat.heading_text = "General chat"
+	general_chat.input_hint = "Message the lobby"
+	general_chat.indicator_changed.connect(_refresh_lobby_services)
+	add_child(general_chat)
+	lobby_connection.presence_changed.connect(_refresh_lobby_services)
 	if not OS.has_feature("web"):
 		var updater := BootUpdate.new()
 		add_child(updater)
@@ -156,6 +172,7 @@ func _ready() -> void:
 		session.account_token = token
 		session.browser_account = OS.has_feature("web") and not username.is_empty()
 		store.admin_collection = admin
+		_start_lobby_connection(token)
 		_render_screen()
 	)
 	online_lobby.preferences_changed.connect(func(chat: bool, sound: bool) -> void:
@@ -171,6 +188,7 @@ func _ready() -> void:
 		session.join_online(store.current(), relay_address, code)
 	)
 	_render_screen()
+	_start_lobby_connection("")
 	online_lobby.restore_web_account.call_deferred()
 
 func _notification(what: int) -> void:
@@ -192,15 +210,33 @@ func _apply_graphics(options: Dictionary) -> void:
 func _show_rules() -> void:
 	var rules := AcceptDialog.new()
 	rules.title = "How to play"
-	rules.dialog_text = "Establish one location per turn. Tap a ready source for mana. Your sources and summons ready at the start of your turn. Unspent mana empties when you end your turn. Cast with at least one mana of the card’s color.\n\nSummon into an empty friendly lane. Attack the opposing summon across that lane or hit the player if nothing blocks. A summon with Flying can block ground attackers. Blocking an attacker with Flying requires Flying or Reach. Once a block happens, both summons deal combat damage normally. Haste lets a summon attack immediately. First Strike can stop a blocker from striking back. Trample sends excess damage to the player. Deathtouch defeats a summon with any positive combat damage. Lifelink heals the damage dealer’s player. Damage to summons persists.\n\nVenom adds poison counters when a summon deals combat damage to a player, including through Trample. Lose at 10 poison, zero health, or when you cannot draw a card.\n\nEquipment enters its own row. Pay its Equip cost in mana of any color to attach or move it on your turn. A summon can carry multiple pieces. Equipment stays in play when its bearer leaves. Nullify Item Magic can destroy any opposing piece.\n\nWar Magic can hit a summon or a player. Enchantments persist. Devour All Magic prepares a counter for the opponent’s next eligible spell."
-	rules.dialog_text += "\n\nEach Olthoi with Hive shares its bonus with all of your Olthoi, including itself. Different cards can stack their gifts. Each card name contributes once while you control a copy."
-	rules.dialog_text += "\n\nGrave Rats can share a position with their own kind. Mill moves cards from a deck into its graveyard. Raise returns a nonlegendary Undead directly to an open position."
-	rules.dialog_text += "\n\nA Leyline Conduit costs 3 mana of any color. Tune it when played. Exhaust it to channel 2 mana of the chosen color."
-	rules.dialog_text = Catalog.display_mechanics(rules.dialog_text.replace("its Equip cost", "its Fit cost")
-		.replace("Equipment enters its own row", "Artifacts and Equipment enter their own row")
-		.replace("can destroy any opposing piece", "can destroy any opposing artifact"))
-	rules.get_label().autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	rules.min_size = Vector2i(560, 350)
+	var tabs := TabContainer.new()
+	tabs.name = "RulesTabs"
+	var viewport := get_viewport_rect().size
+	tabs.custom_minimum_size = Vector2(clampf(viewport.x - 44, 240, 620), clampf(viewport.y - 120, 160, 450))
+	rules.add_child(tabs)
+	var basics := "\n\n".join([
+		"[b]Decks[/b]\nBuild a %d-card deck with up to %d copies of each card. Unlocked basic towns and Grave Rat can appear any number of times. Choose a separate starting location." % [Catalog.DECK_SIZE, Catalog.STANDARD_COPY_LIMIT],
+		"[b]Mana[/b]\nEstablish one location per turn. Tap a ready source to channel mana. Spend at least one mana of a card’s color. Unspent mana empties when your turn ends. Your sources and summons ready at the start of your turn.",
+		"[b]Combat[/b]\nSummon into an empty friendly lane. The defender can choose up to two upright blockers from any lane, or take the hit. Each can block once per turn. Only Airborne or Skyguard summons can block Airborne attackers. Damage to summons persists between turns.",
+		"[b]Timing[/b]\nRedraw once before your first move to take one fewer card. Play a Reaction or pass when prompted. The newest spell in the Spell Chain resolves first. Open Graves to Recast an eligible spell on your turn.",
+		"[b]Artifacts and magic[/b]\nArtifacts enter their own row. Pay a piece’s Fit cost to attach it to a friendly summon or move it on your turn. Equipment stays in play when its bearer leaves. War Magic can hit a summon or a player. Enchantments persist. Devour All Magic prepares a counter for the next eligible opposing spell.",
+		"[b]End of the duel[/b]\nLose at zero health, at ten poison counters, or when you must draw from an empty deck.",
+	])
+	var glossary := PackedStringArray()
+	var terms := Catalog.KEYWORD_HINTS.keys()
+	terms.sort()
+	for term: String in terms:
+		glossary.append("[b]%s[/b]\n%s" % [term, Catalog.KEYWORD_HINTS[term]])
+	for page: Array in [["Duel basics", basics], ["Glossary", "\n\n".join(glossary)]]:
+		var text := RichTextLabel.new()
+		text.name = page[0]
+		text.bbcode_enabled = true
+		text.selection_enabled = true
+		text.add_theme_font_size_override("normal_font_size", 16)
+		text.add_theme_font_size_override("bold_font_size", 16)
+		text.text = page[1]
+		tabs.add_child(text)
 	rules.confirmed.connect(rules.queue_free)
 	rules.canceled.connect(rules.queue_free)
 	add_child(rules)
@@ -285,8 +321,17 @@ func _render_screen() -> void:
 	action_status = null
 	ray_button = null
 	chat_button = null
+	general_chat_button = null
+	online_count = null
 	if show_decks or show_story: duel_chat.hide()
+	if show_decks or show_story or not session.view.is_empty(): general_chat.hide()
 	target_updates.clear()
+	for overlay: Control in [arena_hud, arena_decisions]:
+		if is_instance_valid(overlay):
+			overlay.get_parent().remove_child(overlay)
+			overlay.queue_free()
+	arena_hud = null
+	arena_decisions = null
 	if is_instance_valid(arena) and arena.get_parent() != arena_stash:
 		var no_targets: Array[Vector2i] = []
 		arena.show_targets(no_targets)
@@ -337,7 +382,8 @@ func _lobby() -> void:
 	options.get_parent().size_flags_stretch_ratio = .86
 	options.add_child(UI.label("Choose a duel", 34, UI.PAPER, true))
 	var deck: Dictionary = store.current()
-	var deck_valid := store.can_play(deck)
+	var deck_problem := store.play_problem(deck)
+	var deck_valid := deck_problem.is_empty()
 	var deck_line := UI.row(options, 8)
 	var deck_title := UI.label(deck.name, 17, UI.PAPER, true)
 	deck_title.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -395,14 +441,25 @@ func _lobby() -> void:
 		_lan_controls(options, deck_valid)
 	if session.mode in ["host", "guest"]:
 		options.add_child(UI.button("Cancel connection", func() -> void: session.leave("Connection closed.")))
-	desk_status = UI.label(session.message if deck_valid else "Finish a %d-card deck to start a duel." % Catalog.DECK_SIZE, 16, UI.GOLD)
+	desk_status = UI.label(session.message if deck_valid else deck_problem, 16, UI.GOLD)
 	desk_status.name = "LobbyStatus"
 	desk_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	options.add_child(desk_status)
 
 	var field_notes := UI.panel(columns, 10)
 	field_notes.get_parent().size_flags_stretch_ratio = 1.14
-	field_notes.add_child(UI.label("Dereth", 25, UI.PAPER, true))
+	var field_header := UI.row(field_notes, 8)
+	var field_title := UI.label("Dereth", 25, UI.PAPER, true)
+	field_title.size_flags_horizontal = SIZE_EXPAND_FILL
+	field_header.add_child(field_title)
+	online_count = UI.label("", 14, UI.MINT, true)
+	online_count.name = "OnlinePlayerCount"
+	online_count.tooltip_text = "Each signed-in account counts once. Guest games count separately."
+	field_header.add_child(online_count)
+	general_chat_button = UI.button("General chat", _open_general_chat)
+	general_chat_button.name = "GeneralChatButton"
+	field_header.add_child(general_chat_button)
+	_refresh_lobby_services()
 	var map := UI.picture(UI.art("world-map"), 300, false)
 	map.size_flags_vertical = SIZE_EXPAND_FILL
 	map.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -412,6 +469,27 @@ func _lobby() -> void:
 		browser_art_button.tooltip_text = "Download live models for the rest of the collection. All cards and battlefields are already playable."
 		field_notes.add_child(browser_art_button)
 		_update_browser_art_button()
+
+func _start_lobby_connection(token: String) -> void:
+	if DisplayServer.get_name() != "headless": lobby_connection.start(Session.lobby_url(), token)
+
+func _open_general_chat() -> void:
+	if lobby_connection.chat_available: general_chat.toggle()
+	elif online_lobby.username.is_empty(): online_lobby.sign_in()
+
+func _refresh_lobby_services() -> void:
+	if not is_instance_valid(online_count) or not is_instance_valid(general_chat_button): return
+	online_count.text = "%d online" % lobby_connection.online if lobby_connection.online >= 0 else "Online count unavailable"
+	var enabled := lobby_connection.chat_available
+	var signed_in := not online_lobby.username.is_empty()
+	general_chat_button.disabled = signed_in and not enabled
+	general_chat_button.text = "General chat (%d)" % general_chat.unread if general_chat.unread else "General chat"
+	if enabled:
+		general_chat_button.tooltip_text = "General chat is visible to signed-in players."
+	elif signed_in:
+		general_chat_button.tooltip_text = "Chat is unavailable. Reconnect or sign in again."
+	else:
+		general_chat_button.tooltip_text = "Sign in to join general chat."
 
 func _update_browser_art_button() -> void:
 	if not is_instance_valid(browser_art_button): return
@@ -546,7 +624,7 @@ func _duel() -> void:
 	var own_seat: int = session.local_seat
 	var own: Dictionary = snapshot.sides[own_seat]
 	var foe: Dictionary = snapshot.sides[1 - own_seat]
-	var actionable: bool = snapshot.turn == own_seat and snapshot.winner == -1
+	var actionable := _may_play()
 	if health_generation != session.generation:
 		health_generation = session.generation
 		health_bars.clear()
@@ -562,7 +640,7 @@ func _duel() -> void:
 	surround.add_child(grain)
 	surround.move_child(grain, 0)
 
-	var utilities := _table_side(board, own, foe, true, actionable)
+	_table_side(board, own, foe, true, actionable)
 	var site: String = snapshot.get("battlefield", Battlefields.DEFAULT)
 	if not Battlefields.MAPS.has(site): site = Battlefields.DEFAULT
 	var leaders: Array[String] = [
@@ -589,7 +667,25 @@ func _duel() -> void:
 	arena.add_theme_stylebox_override("panel", UI.surface(TABLE_INK, TABLE_EDGE, 7, 3, 3))
 	_table_side(board, own, foe, false, actionable)
 	board_effect = snapshot.revision
-	_battle_controls(utilities, snapshot, own_seat, actionable)
+	arena_hud = MarginContainer.new()
+	arena_hud.mouse_filter = MOUSE_FILTER_IGNORE
+	arena_hud.size_flags_vertical = SIZE_SHRINK_BEGIN
+	arena_hud.size_flags_horizontal = SIZE_SHRINK_END
+	arena_hud.add_theme_constant_override("margin_top", 6)
+	arena_hud.add_theme_constant_override("margin_right", 6)
+	arena.add_child(arena_hud)
+	var utilities := VBoxContainer.new()
+	utilities.mouse_filter = MOUSE_FILTER_IGNORE
+	utilities.add_theme_constant_override("separation", 4)
+	arena_hud.add_child(utilities)
+	_battle_controls(utilities, snapshot, own_seat, snapshot.turn == own_seat)
+	if not snapshot.chain.is_empty() or not snapshot.decision.is_empty():
+		arena_decisions = PanelContainer.new()
+		arena_decisions.mouse_filter = MOUSE_FILTER_IGNORE
+		arena_decisions.size_flags_vertical = SIZE_SHRINK_END
+		arena_decisions.add_theme_stylebox_override("panel", UI.surface(Color("#0d1618ed"), TABLE_EDGE, 5, 5, 3))
+		arena.add_child(arena_decisions)
+		_tactical_strip(arena_decisions, snapshot)
 	_hand(board, own, foe, actionable)
 	_refresh_targeting()
 	_update_battle_log()
@@ -659,15 +755,15 @@ func _refresh_chat_button() -> void:
 	chat_button.visible = session.relay.chat_available
 	chat_button.text = "Chat (%d)" % duel_chat.unread if duel_chat.unread else "Chat"
 
-func _table_side(parent: Node, own: Dictionary, foe: Dictionary, enemy: bool, actionable: bool) -> VBoxContainer:
+func _table_side(parent: Node, own: Dictionary, foe: Dictionary, enemy: bool, actionable: bool) -> void:
 	var side := foe if enemy else own
 	var row := UI.row(parent, 10)
-	var locations := VBoxContainer.new()
-	locations.size_flags_horizontal = SIZE_EXPAND_FILL
-	locations.alignment = BoxContainer.ALIGNMENT_CENTER
-	locations.add_theme_constant_override("separation", 1)
-	row.add_child(locations)
-	_location_list(locations, side, enemy, actionable and not enemy)
+	var identity := VBoxContainer.new()
+	identity.size_flags_horizontal = SIZE_EXPAND_FILL
+	identity.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_child(identity)
+	_status_strip(identity, side, enemy)
+	if enemy: _location_list(identity, side, true, false)
 
 	var summons := UI.row(row, 4)
 	summons.size_flags_vertical = SIZE_SHRINK_CENTER
@@ -679,20 +775,13 @@ func _table_side(parent: Node, own: Dictionary, foe: Dictionary, enemy: bool, ac
 	dock.alignment = BoxContainer.ALIGNMENT_CENTER
 	dock.add_theme_constant_override("separation", 5)
 	row.add_child(dock)
-	var identity := UI.row(dock, 7)
-	identity.alignment = BoxContainer.ALIGNMENT_END
-	_status_strip(identity, side, enemy)
-	var utilities := VBoxContainer.new()
-	utilities.alignment = BoxContainer.ALIGNMENT_CENTER
-	utilities.add_theme_constant_override("separation", 4)
-	identity.add_child(utilities)
 	_field_support(dock, side, enemy, actionable)
-	return utilities
 
 func _hand(board: Node, own: Dictionary, foe: Dictionary, actionable: bool) -> void:
 	var hand_heading := UI.row(board)
 	var hand_label := UI.label("Your hand · %d" % own.hand_count, 16, UI.GOLD, true)
 	hand_heading.add_child(hand_label)
+	_mana_pool_strip(hand_heading, own)
 	action_status = UI.label("", 14, UI.PAPER)
 	action_status.name = "ActionStatus"
 	action_status.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -721,26 +810,40 @@ func _hand(board: Node, own: Dictionary, foe: Dictionary, actionable: bool) -> v
 				if pick.get("kind") == "land_color" else color.capitalize()
 		)
 	target_updates.append(func() -> void: tuning.visible = pick.get("kind") in ["tune", "land_color"])
-	var end_turn := UI.button("End turn", func() -> void: _send("end"))
+	var reacting: bool = session.view.get("decision", {}).get("kind") == "reaction"
+	var end_turn := UI.button("Pass" if reacting else "End turn", func() -> void: _send("pass" if reacting else "end"))
 	end_turn.name = "EndTurn"
 	end_turn.theme_type_variation = &"PrimaryButton"
-	end_turn.disabled = not actionable
+	end_turn.disabled = not actionable or (not reacting and session.view.get("actor", session.view.turn) != session.view.turn)
 	hand_heading.add_child(end_turn)
+	if own.get("redraw_open", false) and session.view.get("decision", {}).is_empty() and actionable:
+		var redraw := UI.button("Redraw −1", func() -> void: _send("redraw"))
+		redraw.name = "OpeningRedraw"
+		redraw.tooltip_text = Catalog.KEYWORD_HINTS.Redraw
+		hand_heading.add_child(redraw)
 	if session.view.winner >= 0 and session.mode == "solo":
 		hand_heading.add_child(UI.button("New solo duel", _solo.bind(solo_trial), "icon-solo"))
 	hand_heading.add_child(UI.button("Continue" if session.view.winner >= 0 and (not session.story_opponent.is_empty() or not reward_message.is_empty()) else "Leave", _leave_match))
+	var bottom := UI.row(board, 12)
+	bottom.name = "PlayerManaAndHand"
+	var sources := VBoxContainer.new()
+	sources.alignment = BoxContainer.ALIGNMENT_CENTER
+	bottom.add_child(sources)
+	_location_list(sources, own, false, actionable)
 	var cards_scroll := ScrollContainer.new()
 	hand_scroll = cards_scroll
 	cards_scroll.custom_minimum_size.y = ceilf(HAND_CARD_WIDTH / BoardCard.RATIO) + 15
+	cards_scroll.size_flags_horizontal = SIZE_EXPAND_FILL
 	cards_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	cards_scroll.follow_focus = true
-	board.add_child(cards_scroll)
+	bottom.add_child(cards_scroll)
 	var cards := UI.row(cards_scroll, 8)
 	cards.size_flags_horizontal = SIZE_EXPAND_FILL
 	cards.alignment = BoxContainer.ALIGNMENT_CENTER
 	for index in own.hand.size():
 		var key: String = own.hand[index]
-		var allowed: bool = actionable and Rules.card_reason(own, key, foe) == ""
+		var allowed: bool = actionable and (not reacting or key in Catalog.Tactics.REACTIONS) \
+			and (key != Catalog.Tactics.DISPEL or _has_opposing_spell()) and Rules.card_reason(own, key, foe) == ""
 		var tile := CardTile.new()
 		tile.configure(key, HAND_CARD_WIDTH, false, true)
 		if key in Catalog.Forge.ASSEMBLY:
@@ -756,7 +859,7 @@ func _hand(board: Node, own: Dictionary, foe: Dictionary, actionable: bool) -> v
 			tile.set_selected(selected)
 			UI.fade_control(tile, Color.WHITE if allowed or selected else Color(1, 1, 1, .79))
 		)
-		tile.disabled = not actionable
+		tile.disabled = not actionable or (reacting and key not in Catalog.Tactics.REACTIONS)
 		cards.add_child(tile)
 	if own.hand.is_empty():
 		cards.add_child(UI.label("Your hand is empty.", 15, UI.MUTED))
@@ -784,6 +887,7 @@ func _update_battle_log() -> void:
 		log_text.text = "\n\n".join(session.view.log)
 
 func _open_graveyards() -> void:
+	var revision: int = session.view.revision
 	var dialog := AcceptDialog.new()
 	dialog.title = "Graveyards"
 	dialog.min_size = Vector2i(500, 320)
@@ -794,21 +898,36 @@ func _open_graveyards() -> void:
 	dialog.add_child(scroll)
 	var columns := UI.row(scroll, 12)
 	columns.size_flags_horizontal = SIZE_EXPAND_FILL
-	for side: Dictionary in session.view.sides:
+	for seat in session.view.sides.size():
+		var side: Dictionary = session.view.sides[seat]
 		var column := VBoxContainer.new()
 		column.size_flags_horizontal = SIZE_EXPAND_FILL
 		columns.add_child(column)
 		column.add_child(UI.label(side.name, 17, UI.GOLD, true))
 		for zone: String in ["graveyard", "sealed"]:
-			var cards: Array = side.get(zone, []).duplicate()
-			cards.reverse()
+			var cards: Array = side.get(zone, [])
 			column.add_child(UI.label(("Buried" if zone == "graveyard" else "Sealed") + " · %d" % cards.size(), 13, UI.MUTED))
-			for key: String in cards:
-				column.add_child(UI.button(Catalog.card_name(key), func() -> void:
+			for index in range(cards.size() - 1, -1, -1):
+				var key: String = cards[index]
+				var row := UI.row(column, 4)
+				row.add_child(UI.button(Catalog.card_name(key), func() -> void:
 					dialog.hide()
 					dialog.queue_free()
 					inspector.inspect(key)
 				))
+				if zone == "graveyard" and seat == session.local_seat and Catalog.Tactics.RECAST_COSTS.has(key):
+					var cost: int = Catalog.Tactics.RECAST_COSTS[key]
+					var recast := UI.button("Recast %d" % cost, func() -> void:
+						dialog.hide()
+						dialog.queue_free()
+						if session.view.get("revision", -1) == revision: _send("recast", index)
+					)
+					recast.name = "Recast_%d" % index
+					recast.tooltip_text = Catalog.KEYWORD_HINTS.Recast
+					var foe: Dictionary = session.view.sides[1 - seat]
+					recast.disabled = not _may_play() or not session.view.decision.is_empty() \
+						or Rules.card_reason(side, key, foe, cost).length() > 0
+					row.add_child(recast)
 	add_child(dialog)
 	dialog.popup_centered()
 
@@ -822,7 +941,7 @@ func _refresh_targeting() -> void:
 		return
 	for update: Callable in target_updates:
 		update.call()
-	var actionable: bool = session.view.turn == session.local_seat and session.view.winner < 0
+	var actionable := _may_play()
 	action_status.text = _action_status(session.view, actionable)
 	if is_instance_valid(arena):
 		var targets: Array[Vector2i] = []
@@ -833,7 +952,70 @@ func _refresh_targeting() -> void:
 				if _legal_pick("own", lane): targets.append(Vector2i(seat, lane))
 				if _legal_pick("foe", lane) or (pick.get("kind") == "attack" and pick.lane == lane and not _attack_hits_player()):
 					targets.append(Vector2i(1 - seat, lane))
+		for lane in 3:
+			if _can_guard(lane): targets.append(Vector2i(seat, lane))
 		arena.show_targets(targets)
+
+func _may_play() -> bool:
+	var view: Dictionary = session.view
+	return not view.is_empty() and view.winner < 0 and view.get("actor", view.turn) == session.local_seat \
+		and view.get("decision", {}).get("kind", "") in ["", "reaction"]
+
+func _has_opposing_spell() -> bool:
+	return session.view.get("chain", []).any(func(spell: Dictionary) -> bool: return spell.seat != session.local_seat)
+
+func _can_guard(lane: int) -> bool:
+	var decision: Dictionary = session.view.get("decision", {})
+	return decision.get("kind") == "intercept" and decision.seat == session.local_seat and lane in decision.legal
+
+func _tactical_strip(board: Node, snapshot: Dictionary) -> void:
+	var chain: Array = snapshot.get("chain", [])
+	var decision: Dictionary = snapshot.get("decision", {})
+	if chain.is_empty() and decision.is_empty(): return
+	var row := UI.row(board, 6)
+	row.name = "DuelDecisions"
+	if not chain.is_empty():
+		row.add_child(UI.label("Spell Chain", 13, UI.GOLD, true))
+		var scroll := ScrollContainer.new()
+		scroll.size_flags_horizontal = SIZE_EXPAND_FILL
+		scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.follow_focus = true
+		row.add_child(scroll)
+		var spells := UI.row(scroll, 4)
+		for spell: Dictionary in chain:
+			var spell_id: int = spell.id
+			var button := UI.button(Catalog.card_name(spell.card), func() -> void:
+				if _legal_pick("spell", spell_id):
+					_send("play", pick.index, "spell", spell_id)
+				else:
+					inspector.inspect(spell.card)
+			)
+			button.name = "ChainSpell_%d" % spell_id
+			button.tooltip_text = "Newest spell resolves first. " + Catalog.rules_text(spell.card)
+			spells.add_child(button)
+			target_updates.append(func() -> void:
+				button.theme_type_variation = &"PrimaryButton" if _legal_pick("spell", spell_id) else &""
+			)
+	elif decision.get("combat", false):
+		row.add_child(UI.label("Before combat damage", 13, UI.GOLD, true))
+	if decision.get("seat", -1) != session.local_seat: return
+	match decision.get("kind"):
+		"intercept":
+			row.add_child(UI.label("Intercept · %d/2 selected" % decision.selected.size(), 14, UI.GOLD, true))
+			var lock := UI.button("Take the hit" if decision.selected.is_empty() else "Confirm blockers",
+				func() -> void: _send("lock_guards"))
+			lock.name = "ConfirmGuards"
+			row.add_child(lock)
+		"foresee", "sift":
+			var key: String = decision.card
+			var name_text := "Foresee" if decision.kind == "foresee" else "Sift"
+			row.add_child(UI.label("%s · %d left" % [name_text, decision.remaining], 14, UI.GOLD, true))
+			var card := UI.button(Catalog.card_name(key), inspector.inspect.bind(key), "card-" + key)
+			card.name = "PrivateOmenCard"
+			row.add_child(card)
+			row.add_child(UI.button("Keep on top", func() -> void: _send("omen_keep")))
+			row.add_child(UI.button("Bury" if decision.kind == "sift" else "Send to bottom",
+				func() -> void: _send("omen_move")))
 
 func _arena_target_clicked(seat: int, lane: int) -> void:
 	var own_seat: int = session.local_seat
@@ -909,7 +1091,11 @@ func _status_strip(parent: Node, side: Dictionary, enemy: bool) -> void:
 		transition.tween_property(health, "value", float(side.health), .44)
 		life.modulate = Color("#ffa879") if previous > float(side.health) else Color("#bdf8a5")
 		UI.fade_control(life, Color.WHITE, .5)
-	var pool := UI.row(identity, 4)
+	if enemy: _mana_pool_strip(identity, side)
+
+func _mana_pool_strip(parent: Node, side: Dictionary) -> void:
+	var pool := UI.row(parent, 4)
+	pool.name = "ManaPool"
 	for color: String in Catalog.COLORS:
 		var token := PanelContainer.new()
 		token.size_flags_vertical = SIZE_SHRINK_CENTER
@@ -930,7 +1116,8 @@ func _lane_slot(parent: Node, own: Dictionary, foe: Dictionary, lane: int, enemy
 	var side: Dictionary = foe if enemy else own
 	var unit: Variant = side.field[lane]
 	var zone := "foe" if enemy else "own"
-	var can_pick: bool = actionable and not enemy and Rules.can_attack(unit)
+	var can_pick: bool = actionable and session.view.get("decision", {}).is_empty() and not enemy and Rules.can_attack(unit)
+	var can_guard := not enemy and _can_guard(lane)
 	var slot := Button.new()
 	slot.pressed.connect(func() -> void: _lane_click(own, foe, lane, enemy))
 	slot.name = ("FoeLane_" if enemy else "OwnLane_") + str(lane)
@@ -955,8 +1142,9 @@ func _lane_slot(parent: Node, own: Dictionary, foe: Dictionary, lane: int, enemy
 	var update := func() -> void:
 		var eligible := actionable and _legal_pick(zone, lane)
 		var attack_target: bool = actionable and enemy and pick.get("kind") == "attack" and pick.get("lane") == lane
-		var selected: bool = can_pick and pick.get("kind") == "attack" and pick.get("lane") == lane
-		slot.disabled = not (eligible or attack_target or can_pick)
+		var selected: bool = (can_pick and pick.get("kind") == "attack" and pick.get("lane") == lane) \
+			or (can_guard and lane in session.view.decision.selected)
+		slot.disabled = not (eligible or attack_target or can_pick or can_guard)
 		slot.mouse_default_cursor_shape = CURSOR_ARROW if slot.disabled else CURSOR_POINTING_HAND
 		var focused := not slot.disabled and (slot.is_hovered() or slot.has_focus())
 		if marker != null:
@@ -964,7 +1152,7 @@ func _lane_slot(parent: Node, own: Dictionary, foe: Dictionary, lane: int, enemy
 			marker.modulate = Color.WHITE if eligible or attack_target else Color(1, 1, 1, .43)
 			marker.add_theme_color_override("font_color", UI.PAPER if focused else (UI.MINT if eligible or attack_target else UI.GOLD))
 		elif is_instance_valid(face):
-			var ink := UI.GOLD if selected else (UI.MINT if eligible or (attack_target and not _attack_hits_player()) or focused else Color.TRANSPARENT)
+			var ink := UI.GOLD if selected else (UI.MINT if can_guard or eligible or attack_target or focused else Color.TRANSPARENT)
 			face.set_outline(ink)
 	target_updates.append(update)
 	slot.mouse_entered.connect(update)
@@ -1003,7 +1191,7 @@ func _summon_details(slot: Button, unit: Dictionary, face: BoardCard) -> void:
 	if unit.has("imperil"): feats.append("Imperiled")
 	if unit.key in Catalog.REED_MASKS: feats.append("Reed Crew +%d ATK" % unit.get("crew_attack", 0))
 	if unit.has("destructive_curse"): feats.append("Cursed · %d turns" % unit.destructive_curse)
-	if unit.has("ward"): feats.append("Warded · Absorbs %d damage from the next hit" % unit.ward)
+	if unit.has("ward"): feats.append("Barrier · Absorbs %d damage from the next hit" % unit.ward)
 	var stats := "%d ATK   %d HP   ·   %s" % [attack, unit.health, status]
 	if unit.key == "grave_rat":
 		stats += "\n%d of %d Rats in this pack" % [unit.get("pack_size", 1), Catalog.PACK_LIMIT]
@@ -1074,6 +1262,7 @@ func _location_list(parent: Node, side: Dictionary, enemy: bool, actionable: boo
 	var row: LandRow = land_rows.get(enemy)
 	if row == null:
 		row = LandRow.new()
+		row.compact = enemy
 		row.name = "OpponentLands" if enemy else "PlayerLands"
 		row.size_flags_horizontal = SIZE_EXPAND_FILL
 		if enemy:
@@ -1152,59 +1341,57 @@ func _field_mana_buttons(rows: Node, side: Dictionary, actionable: bool) -> void
 func _equipment_row(parent: Node, side: Dictionary, enemy: bool, actionable: bool) -> void:
 	var gear: Array = side.equipment
 	if gear.is_empty(): return
+	parent.add_child(UI.label("Artifacts & equipment", 12, UI.GOLD, true))
 	var scroll := ScrollContainer.new()
 	scroll.name = "OpponentEquipment" if enemy else "PlayerEquipment"
-	scroll.custom_minimum_size.y = 40
+	scroll.custom_minimum_size = Vector2(184, 106)
 	scroll.size_flags_horizontal = SIZE_EXPAND_FILL
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.follow_focus = true
 	parent.add_child(scroll)
-	var row := UI.row(scroll, 4)
-	row.size_flags_horizontal = SIZE_EXPAND_FILL
-	row.alignment = BoxContainer.ALIGNMENT_END
-	row.add_child(UI.label("Artifacts", 12, UI.GOLD, true))
+	var row := UI.row(scroll, 5)
 	for index in gear.size():
 		var item: Dictionary = gear[index]
 		var key: String = item.key
 		var location: String = Catalog.LANES[item.lane] if item.lane >= 0 else "Unattached"
 		var caption := "%s · %s" % [Catalog.card_name(key), location]
 		if key == Catalog.CONDUIT: caption = "%s · Leyline Conduit" % str(item.color).capitalize()
-		var button := UI.button(caption, func() -> void:
+		var slot := VBoxContainer.new()
+		slot.add_theme_constant_override("separation", 2)
+		row.add_child(slot)
+		var button := CardTile.new()
+		button.configure(key, 48, false, true)
+		button.inspect_requested.connect(inspector.inspect)
+		button.preview_requested.connect(inspector.preview_on)
+		button.pressed.connect(func() -> void:
 			if enemy and _legal_pick("foe_equipment", index):
 				_send("play", pick.index, "foe_equipment", index)
-			elif not enemy and actionable and Catalog.is_equipment(key):
+			elif not enemy and actionable and session.view.get("decision", {}).is_empty() and Catalog.is_equipment(key):
 				_pick_equipment(side, index)
 			else:
 				inspector.inspect(key)
-		, "card-" + key)
+		)
 		button.name = ("FoeEquipment_" if enemy else "Equip_") + str(index)
-		button.add_theme_font_size_override("font_size", 12)
-		button.custom_minimum_size = Vector2(172, 28)
-		button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		button.tooltip_text = "%s\n%s\nRight-click to inspect" % [caption, Catalog.rules_text(key)]
 		var infusions: Array = item.get("fire_infusions", [])
 		if not infusions.is_empty():
 			button.tooltip_text += "\n" + " · ".join(infusions.map(Catalog.card_name))
-		button.gui_input.connect(func(event: InputEvent) -> void:
-			if (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed) \
-				or (event is InputEventKey and event.keycode == KEY_I and event.pressed and not event.echo):
-				button.accept_event()
-				inspector.inspect(key)
-		)
 		target_updates.append(func() -> void:
 			var selected: bool = pick.get("kind") == "equipment" and pick.get("index") == index
-			button.theme_type_variation = &"PrimaryButton" if (enemy and _legal_pick("foe_equipment", index)) or (not enemy and selected) else &""
+			button.set_selected((enemy and _legal_pick("foe_equipment", index)) or (not enemy and selected))
 		)
-		row.add_child(button)
+		slot.add_child(button)
 		if key in ["focusing_stone", Catalog.CONDUIT] and not enemy:
 			var action := "tap_conduit" if key == Catalog.CONDUIT else "tap_stone"
 			var ready := not Rules.mana_source_color(side, action, index).is_empty()
 			var amount := 2 if key == Catalog.CONDUIT else 1
-			var tap := UI.button("Channel +%d" % amount if ready else "Exhausted", _send.bind(action, index), "icon-" + item.get("color", "green"))
+			var tap := UI.button("+%d mana" % amount if ready else "Spent", _send.bind(action, index))
 			tap.name = "%s_%d" % [action, index]
 			tap.disabled = not actionable or not ready
 			tap.tooltip_text = Catalog.rules_text(key)
-			row.add_child(tap)
+			tap.add_theme_font_size_override("font_size", 11)
+			tap.custom_minimum_size.y = 24
+			slot.add_child(tap)
 
 func _pick_equipment(side: Dictionary, index: int) -> void:
 	if pick.get("kind") == "equipment" and pick.get("index") == index:
@@ -1231,12 +1418,19 @@ func _action_status(snapshot: Dictionary, actionable: bool) -> String:
 		return session.message
 	if snapshot.winner >= 0:
 		return reward_message if not reward_message.is_empty() else snapshot.reason
+	var decision: Dictionary = snapshot.get("decision", {})
+	if decision.get("seat", -1) == session.local_seat:
+		match decision.kind:
+			"intercept": return "Select up to two friendly blockers, then confirm."
+			"foresee", "sift": return "Choose where this card goes."
+			"reaction":
+				if pick.get("kind") == "card": return "Choose a highlighted target for your Reaction."
+				return "Tap mana and play a Reaction, or pass."
 	if not actionable:
 		return "Waiting for the opposing player."
 	match pick.get("kind"):
 		"attack":
-			if _attack_hits_player(): return "Choose the opposing player or the space across this lane."
-			return "Choose the opposing summon in this lane to attack."
+			return "Choose the opposing player or the space across this lane to declare the attack."
 		"card":
 			if pick.key in Catalog.FIRE_INFUSIONS: return "Choose a highlighted Sword of Lost Light bearer."
 			if pick.key == "nullify_creature_magic": return "Choose a highlighted enchantment by the opposing hero."
@@ -1249,9 +1443,12 @@ func _action_status(snapshot: Dictionary, actionable: bool) -> String:
 		_: return "Tap a location for mana, play a card, or attack."
 
 func _hand_click(index: int) -> void:
+	if not _may_play(): return
 	var own: Dictionary = session.view.sides[session.local_seat]
 	var foe: Dictionary = session.view.sides[1 - session.local_seat]
 	var key: String = own.hand[index]
+	if session.view.get("decision", {}).get("kind") == "reaction" and key not in Catalog.Tactics.REACTIONS: return
+	if key == Catalog.Tactics.DISPEL and not _has_opposing_spell(): return
 	var error := Rules.card_reason(own, key, foe)
 	if error != "":
 		session.message = error
@@ -1272,12 +1469,16 @@ func _hand_click(index: int) -> void:
 		_refresh_targeting()
 
 func _lane_click(own: Dictionary, _foe: Dictionary, lane: int, enemy: bool) -> void:
+	if not enemy and _can_guard(lane):
+		_send("guard", -1, "own", lane)
+		return
+	if not _may_play(): return
 	var zone := "foe" if enemy else "own"
 	if _legal_pick(zone, lane):
 		_send("equip" if pick.get("kind") == "equipment" else "play", pick.index, zone, lane)
 	elif enemy and pick.get("kind") == "attack" and pick.get("lane") == lane:
 		_send("attack", -1, "none", lane)
-	elif not enemy and Rules.can_attack(own.field[lane]):
+	elif not enemy and session.view.get("decision", {}).is_empty() and Rules.can_attack(own.field[lane]):
 		if pick.get("kind") == "attack" and pick.get("lane") == lane:
 			pick.clear()
 		else:
@@ -1286,15 +1487,21 @@ func _lane_click(own: Dictionary, _foe: Dictionary, lane: int, enemy: bool) -> v
 		_refresh_targeting()
 
 func _legal_pick(zone: String, lane: int) -> bool:
+	if not _may_play(): return false
 	if pick.get("kind") == "equipment":
-		return zone == "own" and lane >= 0 and Rules.equip_reason(session.view.sides[session.local_seat], pick.index, lane).is_empty()
+		return session.view.get("decision", {}).is_empty() and zone == "own" and lane >= 0 \
+			and Rules.equip_reason(session.view.sides[session.local_seat], pick.index, lane).is_empty()
 	if pick.get("kind") != "card":
 		return false
+	if zone == "spell":
+		return pick.key == Catalog.Tactics.DISPEL and session.view.chain.any(func(spell: Dictionary) -> bool:
+			return spell.id == lane and spell.seat != session.local_seat)
 	return Rules.target_is_legal(session.view.sides[session.local_seat],
 		session.view.sides[1 - session.local_seat], pick.key, zone, lane)
 
 func _attack_hits_player() -> bool:
 	if pick.get("kind") != "attack": return false
+	if session.view.get("tactics", false): return true
 	var lane: int = pick.lane
 	var attacker: Variant = session.view.sides[session.local_seat].field[lane]
 	return attacker != null and Rules.lane_blocker(attacker, session.view.sides[1 - session.local_seat].field[lane]) == null

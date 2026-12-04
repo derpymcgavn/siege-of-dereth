@@ -190,7 +190,7 @@ const CARDS := {
     "unit",
     2,
     2,
-    3,
+    2,
     "First Strike"
   ],
   "spectral_claw_adept": [
